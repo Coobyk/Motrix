@@ -49,9 +49,8 @@ packages/
     notify.blood    in-app notification records
     validate.blood  URI / settings / path validation and error codes
     timeutil.blood  timestamps
-  motrix-cli/       the `motrix` binary: CLI + `serve` + `ui` entry points
-  motrix-server/    HTTP API, JSON-RPC, SSE events, embedded web UI
-  motrix-ui/        native window (pkg/ui) over motrix-core (P1)
+  motrix-cli/       the `motrix` binary: CLI + `serve`
+  motrix-server/    HTTP API, JSON-RPC, embedded web UI
 ```
 
 ### Data flow

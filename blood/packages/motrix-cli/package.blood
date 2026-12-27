@@ -1,0 +1,11 @@
+Package {
+    name: "motrix.cli"
+    version: "0.1.0"
+    entry: "motrix.cli.main"
+    deps: [
+        Dep { name: "motrix.core", source: .Path { path: "../motrix-core" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }
+        Dep { name: "motrix.server", source: .Path { path: "../motrix-server" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

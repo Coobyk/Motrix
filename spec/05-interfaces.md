@@ -145,11 +145,11 @@ Screens (routes in the single-page app, hash routes):
 Screenshots for comparison live in `spec/assets/screenshots/` (upstream
 Motrix light and dark: dashboard, downloads, settings).
 
-## Native UI (`pkg/ui`)
+## Native UI (`pkg/ui`) — not ported
 
-One window (1024×720 default), same left sidebar and three primary screens
-(Dashboard, Downloads, Settings), add-task dialog, per-row pause/resume/remove
-buttons, engine-status footer. It runs the same `motrix-core` in-process.
+A native desktop window is a documented gap. The web UI (`motrix serve`)
+provides Dashboard, Downloads, Trackers, Settings and Notifications over the
+same `motrix-core`.
 
 ## Exit statuses and signals
 

@@ -68,9 +68,9 @@ nice parity; **Gap** = explicitly not ported.
 | F34 | CLI | `add`, `list`, `show`, `pause`, `resume`, `remove`, `pause-all`, `resume-all`, `clear`, `watch`, `settings get|set`, `engine status|restart`, `trackers`, `serve`, `ui`, `version`. | P0 |
 | F35 | HTTP JSON API | `GET /api/tasks`, `GET /api/tasks/:id`, `POST /api/tasks`, `POST /api/tasks/:id/{pause,resume,remove,retry}`, `POST /api/tasks/pause-all`, `resume-all`, `DELETE /api/tasks/completed`, `GET|PATCH /api/settings`, `GET /api/stats`, `GET /api/engine`, `GET /api/health`. | P0 |
 | F36 | JSON-RPC (MDXP subset) | JSON-RPC 2.0 over `POST /rpc/<channel>` with the query/command names from the upstream protocol (`query:listTasks`, `command:createTask`, …). | P1 |
-| F37 | Event stream | Server-Sent Events `GET /api/events` pushing task snapshots and stats (web UI fallback: poll). WebSocket `/rpc/events` optional. | P1 |
+| F37 | Event stream | `GET /api/events` returns a fresh task/stats snapshot; the web UI polls at 1 Hz (no long-lived SSE stream). | P1 |
 | F38 | Web UI | Dashboard, Downloads, Trackers, Settings, Notifications pages; add-task dialog; light/dark; responsive. | P0 |
-| F39 | Native desktop UI | A Blood `pkg/ui` window with the same navigation, task list actions, add dialog and settings. | P1 |
+| F39 | Native desktop UI | Not ported in this rewrite; the web UI covers Dashboard/Downloads/Settings. Listed as a gap in `PARITY.md`. | Gap |
 | F40 | Auth | Loopback-only by default; optional shared token (`MOTRIX_TOKEN` / settings) for exposed web UI; RPC secret always generated and required. | P1 |
 
 ## Out of scope

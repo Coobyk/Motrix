@@ -36,7 +36,8 @@ and magnet links, built on the aria2 engine. Users want:
 3. Same download directory / session / restore semantics.
 4. A web UI that matches the Motrix layout and interactions on the three main
    screens (Dashboard, Downloads, Settings) in light and dark themes.
-5. A native desktop window with the same core screens.
+5. A browser UI (Motrix Server mode) with the same core screens; the native
+   desktop window is a documented gap.
 6. Scriptable CLI and JSON-RPC API compatible with the documented surfaces.
 7. Honest parity report: anything not ported is listed as a gap.
 

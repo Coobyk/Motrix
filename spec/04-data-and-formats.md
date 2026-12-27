@@ -79,6 +79,9 @@ Rules:
 
 - Unknown keys in a PATCH are rejected with `SETTINGS_INVALID`.
 - Numeric bounds are validated; values out of range → 400 `SETTINGS_INVALID`.
+- Stock aria2 caps `max-connection-per-server` at 16, so the launch
+  configuration clamps the setting's 1–64 range to 16 (upstream's aria2 fork
+  allowed 64).
 - `rpcSecret` is never returned in full by the API; the settings API returns
   `"••••…"` (masked) unless the caller is local and asks for details.
 - Invalid `defaultSaveDir` (not absolute, does not exist / not writable) →

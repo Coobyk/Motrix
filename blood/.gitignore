@@ -1,0 +1,6 @@
+build/
+/settings.json
+/motrix.db*
+/aria2.*
+/engine.pid
+/*.session

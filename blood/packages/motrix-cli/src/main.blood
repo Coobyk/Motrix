@@ -1,0 +1,513 @@
+namespace motrix.cli
+
+fn out(s: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(s))
+}
+
+fn err(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+fn version_text() -> str {
+    "motrix 0.1.0 (Blood rewrite)"
+}
+
+fn usage() needs { std.sys.Stdio } {
+    out("motrix — download manager (Blood rewrite)\n\n")
+    out("Commands:\n")
+    out("  add <url>... [--dir DIR] [--pause] [--json] [--referer URL] [--header 'K: V'] [--torrent FILE]\n")
+    out("  list [--filter all|active|completed|error] [--search TEXT] [--json]\n")
+    out("  show <id> [--json]\n")
+    out("  pause <id> | resume <id> | remove <id> [--delete-files] | retry <id>\n")
+    out("  pause-all | resume-all | clear\n")
+    out("  watch [--json] [--stats] [--follow] [--interval SECONDS]\n")
+    out("  settings list | get <key> | set <key> <value>\n")
+    out("  engine status | start | stop | restart\n")
+    out("  trackers list | add <url> | remove <url> | update | reset\n")
+    out("  serve [--bind HOST:PORT] [--port N]\n")
+    out("  version | --version | -V\n")
+}
+
+fn arg_flag(args: Vec<str>, name: str) -> Option<str> {
+    let i: u64 = 0
+    while i < args.len() {
+        if (args.get_view(i) ?? "") == name {
+            return match args.get_view(i + 1) {
+                .Some(v) => Option.Some(motrix.core.util.owned(v)),
+                .None => Option.None,
+            }
+        }
+        i = i + 1
+    }
+    Option.None
+}
+
+fn has_flag(args: Vec<str>, name: str) -> bool {
+    for a in args {
+        if a == name { return true }
+    }
+    false
+}
+
+fn is_value_flag(s: str) -> bool {
+    s == "--dir" || s == "--referer" || s == "--header" || s == "--torrent"
+        || s == "--filter" || s == "--search" || s == "--bind" || s == "--port"
+        || s == "--interval"
+}
+
+fn positional(args: Vec<str>) -> Vec<str> {
+    let outv = Vec.new<str>()
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args.get_view(i) ?? ""
+        if is_value_flag(a) {
+            i = i + 2
+        } else if a.starts_with("--") {
+            i = i + 1
+        } else {
+            outv.push(motrix.core.util.owned(a))
+            i = i + 1
+        }
+    }
+    outv
+}
+
+fn pad_right(s: str, width: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    let n = s.len()
+    let i: u64 = n
+    while i < width {
+        b.push_byte(32)
+        i = i + 1
+    }
+    b.to_str() ?? ""
+}
+
+fn cmd_add(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, sql.Db } {
+    let uris = positional(args.clone())
+    let dir = arg_flag(args.clone(), "--dir") ?? ""
+    let referer = arg_flag(args.clone(), "--referer") ?? ""
+    let header = arg_flag(args.clone(), "--header") ?? ""
+    let paused = has_flag(args.clone(), "--pause")
+    let json = has_flag(args.clone(), "--json")
+    let torrent_b64 = ""
+    match arg_flag(args, "--torrent") {
+        .Some(path) => {
+            let bytes = try { std.sys.Fs.read(path)? } catch { _ => return set_err("cannot read torrent file") }
+            torrent_b64 = std.enc.base64_str(bytes.view_of(), std.enc.Base64.Standard)
+        }
+        .None => {}
+    }
+    let req = motrix.core.tasks.CreateRequest {
+        uris,
+        dir,
+        paused,
+        referer,
+        user_agent: "".clone(),
+        headers: header,
+        download_limit: 0,
+        upload_limit: 0,
+        torrent_b64,
+    }
+    match motrix.core.tasks.create_task(s, req) {
+        .Ok { task } => {
+            if json {
+                out("${std.json.encode(task)}\n")
+            } else {
+                out("${task.id}  ${task.name}\n")
+            }
+            0
+        }
+        .Invalid { message } => set_err(message),
+        .Engine { message } => set_err(message),
+    }
+}
+
+fn set_err(message: str) -> u8 needs { std.sys.Stdio } {
+    err("error: $message")
+    1
+}
+
+fn cmd_list(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, sql.Db } {
+    let filter = arg_flag(args.clone(), "--filter") ?? "all"
+    let search = arg_flag(args.clone(), "--search") ?? ""
+    let json = has_flag(args.clone(), "--json")
+    let all = motrix.core.tasks.sync_tasks(s)
+    let tasks = motrix.core.tasks.filter_tasks(all, filter, search)
+    if json {
+        out("${std.json.encode(tasks)}\n")
+        return 0
+    }
+    out("${pad_right("ID", 17)}${pad_right("STATUS", 13)}${pad_right("PROGRESS", 10)}${pad_right("SIZE", 11)}${pad_right("SPEED", 12)}${pad_right("ETA", 9)}NAME\n")
+    for task in tasks {
+        let size = motrix.core.util.format_bytes(task.totalBytes.to_i64())
+        let speed = motrix.core.util.format_speed(task.downloadSpeed.to_i64())
+        let eta = motrix.core.util.format_eta(task.etaSeconds.to_i64())
+        let progress = "${std.text.show(task.progress)}%"
+        out("${pad_right(task.id.clone(), 17)}${pad_right(task.status.clone(), 13)}${pad_right(progress, 10)}${pad_right(size, 11)}${pad_right(speed, 12)}${pad_right(eta, 9)}${task.name}\n")
+    }
+    0
+}
+
+fn cmd_show(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, sql.Db } {
+    let ids = positional(args.clone())
+    if ids.len() == 0 { return set_err("usage: motrix show <id>") }
+    let id = ids.get_view(0) ?? ""
+    let _ = motrix.core.tasks.sync_tasks(s)
+    let json = has_flag(args, "--json")
+    match find_task_any(id) {
+        .None => set_err("task not found: $id"),
+        .Some(task) => {
+            let files = motrix.core.tasks.files_of(s, task.id.clone())
+            if json {
+                out("{\"task\": ${std.json.encode(task)}, \"files\": ${std.json.encode(files)}}\n")
+            } else {
+                out("ID:       ${task.id}\n")
+                out("Name:     ${task.name}\n")
+                out("Status:   ${task.status}\n")
+                out("Progress: ${std.text.show(task.progress)}%\n")
+                out("Size:     ${motrix.core.util.format_bytes(task.totalBytes.to_i64())}\n")
+                out("Download: ${motrix.core.util.format_bytes(task.downloadedBytes.to_i64())}\n")
+                out("Saved to: ${task.saveDir}\n")
+                if task.errorMessage is .Some(m) { out("Error:    $m\n") }
+                for f in files {
+                    out("  file ${f.path} (${f.completedLength}/${f.length})\n")
+                }
+            }
+            0
+        }
+    }
+}
+
+fn find_task_any(id: str) -> Option<motrix.core.db.Task> needs { sql.Db } {
+    match (try { motrix.core.db.get_task(motrix.core.util.owned(id))? } catch { _ => Option.None<motrix.core.db.Task> }) {
+        .Some(t) => Option.Some(t),
+        .None => {
+            if id.len() >= 4 {
+                let all = try { motrix.core.db.list_tasks()? } catch { _ => Vec.new<motrix.core.db.Task>() }
+                for t in move all {
+                    if t.id.starts_with(id) || t.gid.starts_with(id) { return Option.Some(move t) }
+                }
+            }
+            Option.None
+        }
+    }
+}
+
+fn report_action(outcome: motrix.core.tasks.ActionOutcome) -> u8 needs { std.sys.Stdio } {
+    match outcome {
+        .Ok { task } => {
+            out("${task.id}  ${task.status}  ${task.name}\n")
+            0
+        }
+        .NotFound => set_err("task not found"),
+        .Invalid { message } => set_err(message),
+        .Engine { message } => set_err(message),
+    }
+}
+
+fn cmd_action(s: motrix.core.settings.Settings, args: Vec<str>, action: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, sql.Db } {
+    let ids = positional(args.clone())
+    if ids.len() == 0 { return set_err("usage: motrix $action <id>") }
+    let id = motrix.core.util.owned(ids.get_view(0) ?? "")
+    if action == "pause" { return report_action(motrix.core.tasks.pause_task(s, id)) }
+    if action == "resume" { return report_action(motrix.core.tasks.resume_task(s, id)) }
+    if action == "retry" { return report_action(motrix.core.tasks.retry_task(s, id)) }
+    let del = has_flag(args, "--delete-files")
+    report_action(motrix.core.tasks.remove_task(s, id, del))
+}
+
+fn cmd_watch(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, sql.Db } {
+    let json = has_flag(args.clone(), "--json")
+    let stats = has_flag(args.clone(), "--stats")
+    let follow = has_flag(args.clone(), "--follow")
+    let interval = match arg_flag(args, "--interval") {
+        .Some(v) => motrix.core.util.parse_u64_opt(v) ?? 1,
+        .None => 1,
+    }
+    loop {
+        let all = motrix.core.tasks.sync_tasks(s)
+        if json {
+            if stats {
+                out("${std.json.encode(motrix.core.tasks.stats(s, all.clone()))}\n")
+            } else {
+                for task in all.clone() {
+                    out("${std.json.encode(task)}\n")
+                }
+            }
+        } else {
+            for task in all.clone() {
+                out("${task.id}  ${task.status}  ${std.text.show(task.progress)}%  ${motrix.core.util.format_speed(task.downloadSpeed.to_i64())}  ${task.name}\n")
+            }
+        }
+        let mut_active: u64 = 0
+        for task in all {
+            if task.status == "downloading" || task.status == "queued" || task.status == "seeding" || task.status == "fetching_metadata" {
+                mut_active = mut_active + 1
+            }
+        }
+        if mut_active == 0 && !follow { return 0 }
+        std.time.sleep(std.time.millis((interval * 1000).to_i64()))
+    }
+}
+
+fn settings_keys() -> Vec<str> {
+    let keys = Vec.new<str>()
+    for k in [
+        "app.defaultSaveDir", "app.theme", "app.language", "app.launchAtStartup",
+        "app.minimizeToTray", "app.notifyOnComplete", "app.notifyOnError",
+        "app.autofillClipboardLinks", "app.downloadsOpeningView", "app.fileDeletionMode",
+        "app.byteUnitSystem", "engine.rpcPort", "engine.rpcSecret", "engine.listenPort",
+        "engine.dhtListenPort", "engine.dhtEnabled", "engine.performanceProfile",
+        "engine.maxConcurrentDownloads", "engine.maxConnectionPerServer", "engine.split",
+        "engine.minSplitSize", "engine.userAgent", "engine.connectTimeout",
+        "engine.socketTimeout", "engine.maxTries", "engine.retryWait",
+        "engine.lowestSpeedLimit", "engine.btMaxPeers", "engine.seedRatio",
+        "engine.seedTime", "engine.fileAllocation", "engine.remoteTime",
+        "engine.diskCache", "engine.sessionSaveInterval", "engine.maxOverallDownloadLimit",
+        "engine.maxOverallUploadLimit", "engine.proxy", "engine.btTracker",
+        "web.bind", "web.token",
+    ] {
+        keys.push(k.clone())
+    }
+    keys
+}
+
+fn cmd_settings(mut s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    let pos = positional(args)
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "list")
+    if sub == "list" {
+        for key in settings_keys() {
+            match motrix.core.settings.get_key(s.clone(), key) {
+                .Some(v) => out("$key = $v\n"),
+                .None => {}
+            }
+        }
+        return 0
+    }
+    if sub == "get" {
+        let key = motrix.core.util.owned(pos.get_view(1) ?? "")
+        match motrix.core.settings.get_key(s, key) {
+            .Some(v) => { out("$v\n"); 0 }
+            .None => set_err("unknown setting: $key"),
+        }
+    } else if sub == "set" {
+        let key = motrix.core.util.owned(pos.get_view(1) ?? "")
+        let value = motrix.core.util.owned(pos.get_view(2) ?? "")
+        if key.len() == 0 { return set_err("usage: motrix settings set <key> <value>") }
+        match motrix.core.settings.set_key(mut s, key.clone(), value) {
+            .Ok => {
+                let updated = motrix.core.settings.load()
+                let _ = motrix.core.settings.save(updated.clone())
+                if motrix.core.aria2.ensure_engine(updated.clone()) {
+                    let _ = motrix.core.aria2.apply_global_options(updated)
+                }
+                out("$key updated\n")
+                0
+            }
+            .Unknown { key } => set_err("unknown setting: $key"),
+            .Invalid { message } => set_err(message),
+        }
+    } else {
+        set_err("usage: motrix settings [list|get KEY|set KEY VALUE]")
+    }
+}
+
+fn cmd_engine(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    let pos = positional(args)
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "status")
+    if sub == "status" {
+        let e = motrix.core.aria2.engine_for(s)
+        let alive = motrix.core.aria2.is_alive(e.clone())
+        if alive {
+            let v = motrix.core.aria2.get_version(e) ?? "unknown"
+            out("ready  aria2 $v  rpc port ${s.engine.rpcPort}\n")
+        } else {
+            out("stopped  rpc port ${s.engine.rpcPort}\n")
+        }
+        0
+    } else if sub == "start" {
+        if motrix.core.aria2.ensure_engine(s) { out("started\n"); 0 } else { set_err("aria2 could not be started") }
+    } else if sub == "stop" {
+        motrix.core.aria2.stop_engine(s)
+        out("stopped\n")
+        0
+    } else if sub == "restart" {
+        motrix.core.aria2.stop_engine(s)
+        if motrix.core.aria2.ensure_engine(s) { out("restarted\n"); 0 } else { set_err("aria2 could not be started") }
+    } else {
+        set_err("usage: motrix engine [status|start|stop|restart]")
+    }
+}
+
+fn cmd_trackers(mut s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    let pos = positional(args)
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "list")
+    let _ = motrix.core.aria2.ensure_engine(s)
+    if sub == "list" {
+        for t in motrix.core.trackers.current(s) { out("$t\n") }
+        0
+    } else if sub == "add" {
+        let url = motrix.core.util.owned(pos.get_view(1) ?? "")
+        if url.len() == 0 { return set_err("usage: motrix trackers add <url>") }
+        let updated = motrix.core.trackers.add_tracker(mut s, url)
+        motrix.core.trackers.apply(updated)
+        out("tracker added\n")
+        0
+    } else if sub == "remove" {
+        let url = motrix.core.util.owned(pos.get_view(1) ?? "")
+        let updated = motrix.core.trackers.remove_tracker(mut s, url)
+        motrix.core.trackers.apply(updated)
+        out("tracker removed\n")
+        0
+    } else if sub == "update" {
+        match motrix.core.trackers.update_from_network(mut s) {
+            .Some(updated) => {
+                motrix.core.trackers.apply(updated.clone())
+                out("${motrix.core.trackers.current(updated).len()} trackers\n")
+                0
+            }
+            .None => set_err("could not download a tracker list"),
+        }
+    } else if sub == "reset" {
+        let updated = motrix.core.trackers.save_list(mut s, Vec.new<str>())
+        motrix.core.trackers.apply(updated)
+        out("trackers cleared\n")
+        0
+    } else {
+        set_err("usage: motrix trackers [list|add URL|remove URL|update|reset]")
+    }
+}
+
+fn parse_bind(bind: str) -> (str, u16) {
+    match motrix.core.util.last_index(bind, ":") {
+        .Some(colon) => {
+            let host = motrix.core.util.owned(bind[0..colon].trim())
+            let port_text = bind[colon + 1..bind.len()].trim()
+            let port = (motrix.core.util.parse_u64_opt(port_text) ?? 8080).to_u16()
+            (host, port)
+        }
+        .None => ("127.0.0.1".clone(), (motrix.core.util.parse_u64_opt(bind) ?? 8080).to_u16()),
+    }
+}
+
+fn is_loopback(host: str) -> bool {
+    host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+fn close_fd_quiet(move fd: std.os.Fd) needs { std.sys.Net } {
+    let _ = try { std.sys.Net.close(move fd)?; () } catch { _ => () }
+}
+
+fn close_signals_quiet(move w: std.sys.SignalWatcher) needs { std.sys.Signals } {
+    let _ = try { std.sys.SignalWatcher.close(move w)?; () } catch { _ => () }
+}
+
+fn serve_run(args: Vec<str>) -> u8 needs { http.App, http.Client, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Signals, std.sys.Poll, sql.Db } fails { std.sys.IoError, http.RouteConflict } {
+    let s0 = motrix.core.settings.load()
+    let env_bind = match std.sys.Env.var("MOTRIX_WEB_BIND") { .Some(v) => motrix.core.util.owned(v.trim()), .None => "".clone() }
+    let bind0 = if has_flag(args.clone(), "--bind") {
+        arg_flag(args.clone(), "--bind") ?? s0.web.bind.clone()
+    } else if env_bind.len() > 0 {
+        env_bind
+    } else {
+        s0.web.bind.clone()
+    }
+    let (host, bind_port) = parse_bind(bind0)
+    let mut_port = bind_port
+    match arg_flag(args, "--port") {
+        .Some(v) => { mut_port = (motrix.core.util.parse_u64_opt(v) ?? mut_port.to_u64()).to_u16() }
+        .None => {}
+    }
+    let token_override = match std.sys.Env.var("MOTRIX_WEB_TOKEN") { .Some(v) => motrix.core.util.owned(v.trim()), .None => "".clone() }
+    let mut_token = s0.web.token.clone()
+    if token_override.len() > 0 {
+        mut_token = token_override
+        let updated = s0.clone()
+        updated.web.token = mut_token.clone()
+        let _ = motrix.core.settings.save(updated)
+    }
+    if !is_loopback(host) && mut_token.len() == 0 {
+        err("refusing to bind $host without a web token (set web.token or MOTRIX_WEB_TOKEN)")
+        return 1
+    }
+    let updated = motrix.core.settings.load()
+    let _ = motrix.core.aria2.ensure_engine(updated.clone())
+    motrix.core.aria2.apply_global_options(updated.clone())
+    let listener = try { http.listen(mut_port)? } catch { _ => return set_err("could not bind port ${mut_port}") }
+    defer close_fd_quiet(move listener)
+    let signals = try { std.sys.Signals.open([.Int, .Term])? } catch { _ => return set_err("could not open signals") }
+    defer close_signals_quiet(move signals)
+    out("Motrix web UI listening on http://${host}:${mut_port}/\n")
+    http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => http.TickAction.Continue })?
+    0
+}
+
+pub fn main() -> u8 fails { sql.Error } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.Signals.Live, std.sys.SystemStdio, std.sys.Tty.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.sys.Env.Snapshot, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        let args = std.os.args()
+        let cmd = if args.len() > 0 { motrix.core.util.owned(args.get_view(0) ?? "help") } else { "help".clone() }
+        let rest = Vec.new<str>()
+        let i: u64 = 1
+        while i < args.len() {
+            rest.push(motrix.core.util.owned(args.get_view(i) ?? ""))
+            i = i + 1
+        }
+        if cmd == "version" || cmd == "--version" || cmd == "-V" {
+            out("${version_text()}\n")
+            return 0
+        }
+        if cmd == "help" || cmd == "--help" || cmd == "-h" {
+            usage()
+            return 0
+        }
+        let db = motrix.core.paths.db_path()
+        if cmd == "serve" {
+            provide { sql.sqlite.Open(db, sql.sqlite.OpenOptions {}), motrix.server.App } {
+                let _ = try motrix.core.db.init()
+                let code = try { serve_run(rest)? } catch { _ => set_err("server stopped with an error") }
+                return code
+            }
+        } else {
+            provide { sql.sqlite.Open(db, sql.sqlite.OpenOptions {}) } {
+                let _ = try motrix.core.db.init()
+                let s = motrix.core.settings.load()
+                if cmd == "add" { return cmd_add(s, rest) }
+                if cmd == "list" || cmd == "ls" { return cmd_list(s, rest) }
+                if cmd == "show" { return cmd_show(s, rest) }
+                if cmd == "pause" || cmd == "resume" || cmd == "remove" || cmd == "retry" {
+                    return cmd_action(s, rest, cmd.clone())
+                }
+                if cmd == "pause-all" {
+                    if motrix.core.tasks.pause_all(s) { out("paused all\n"); return 0 }
+                    return set_err("could not pause all tasks")
+                }
+                if cmd == "resume-all" {
+                    if motrix.core.tasks.resume_all(s) { out("resumed all\n"); return 0 }
+                    return set_err("could not resume all tasks")
+                }
+                if cmd == "clear" {
+                    let n = try { motrix.core.db.clear_completed()? } catch { _ => 0 }
+                    out("cleared $n completed\n")
+                    return 0
+                }
+                if cmd == "watch" { return cmd_watch(s, rest) }
+                if cmd == "settings" || cmd == "config" { return cmd_settings(mut s, rest) }
+                if cmd == "engine" { return cmd_engine(s, rest) }
+                if cmd == "trackers" { return cmd_trackers(mut s, rest) }
+                if cmd == "status" {
+                    let e = motrix.core.aria2.engine_for(s)
+                    let alive = motrix.core.aria2.is_alive(e)
+                    out("engine: ${if alive { "ready" } else { "stopped" }}\n")
+                    out("home:   ${motrix.core.paths.home()}\n")
+                    out("save:   ${s.app.defaultSaveDir}\n")
+                    return 0
+                }
+                usage()
+                2
+            }
+        }
+    }
+}
+
