@@ -11,7 +11,7 @@ blood pkg lock
 ./scripts/check.sh          # fetch + check + test + build
 # or individually:
 blood check
-blood test                  # 20 tests (core + headless BloodUI)
+blood test                  # 27 tests (core + headless BloodUI)
 blood build motrix.cli.main -o ./build/motrix
 blood build motrix.ui.main -o ./build/motrix-ui
 ./build/motrix version
@@ -34,13 +34,24 @@ Requirements: Blood 0.0.24 (pinned in `workspace.blood`), Clang 16+ / lld, and
     actions, files, stats, filtering
   - `trackers.blood` — tracker list parsing, sync, add/remove, apply
   - `util.blood` — ids, JSON helpers, URI validation, byte/speed/ETA formatting
-  - `tests.blood` — unit tests
+  - `torrent.blood`, `hash.blood` — SHA-1/SHA-256/CRC32, bencode, torrent creator
+  - `geoip.blood` — MaxMind MMDB reader, download and lookup
+  - `media.blood` — yt-dlp/ffmpeg detection, resolution, downloads
+  - `legacy.blood` — aria2 `download.session` legacy profile import
+  - `nat.blood` — NAT-PMP codec, gateway detection, `natpmpc`/`upnpc` status
+  - `pairing.blood`, `bridge.blood` — device-code pairing + extension bridge store
+  - `plugins.blood` — plugin manifests and shell hooks
+  - `update.blood`, `fetch.blood` — update check/download with redirects
+  - `i18n.blood` — 20-language UI strings
+  - `desktop.blood` — XDG autostart, magnet handler, URI parsing
+  - `tests.blood`, `gaps_tests.blood` — unit tests
 - `packages/motrix-server/src/`
   - `server.blood` — `http.App` layer: REST API, JSON-RPC, auth
 - `packages/motrix-ui/` — the native BloodUI desktop app
   - `src/main.blood` — window loop, data refresh, pending command runner
   - `src/state.blood` — UI state, click/key handling, scroll
-  - `src/view.blood` — Dashboard, Downloads, Trackers, Notifications, Settings
+  - `src/view.blood` — Dashboard (configurable tiles, i18n), Downloads, Trackers,
+    Notifications, Plugins, Settings
   - `ui_tests.blood` — headless BloodUI render/interaction tests
 - `packages/motrix-cli/src/main.blood` — the `motrix` binary
 - `scripts/check.sh` — CI-style gate
@@ -104,7 +115,7 @@ See `../spec/05-interfaces.md` for payloads and error codes.
 ## Verification
 
 - `blood check` — ok
-- `blood test` — 20/20 (core + headless BloodUI views)
+- `blood test` — 27/27 (core + headless BloodUI views)
 - `blood build motrix.cli.main` — `motrix 0.1.0 (Blood rewrite)`
 - `blood build motrix.ui.main` — `motrix-ui`
 - Sandbox E2E: 2 MiB HTTP download completes with matching SHA-256; API

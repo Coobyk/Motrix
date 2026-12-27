@@ -26,6 +26,30 @@ pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process
         b.add(.Post, "/rpc", 21)?
         b.add(.Get, "/api/events", 22)?
         b.add(.Get, "/favicon.ico", 23)?
+        b.add(.Post, "/api/torrents/create", 24)?
+        b.add(.Get, "/api/legacy", 25)?
+        b.add(.Post, "/api/legacy/import", 26)?
+        b.add(.Get, "/api/media", 27)?
+        b.add(.Post, "/api/media/resolve", 28)?
+        b.add(.Get, "/api/geoip", 29)?
+        b.add(.Post, "/api/geoip/update", 30)?
+        b.add(.Get, "/api/nat", 31)?
+        b.add(.Get, "/api/update", 32)?
+        b.add(.Post, "/api/update/download", 33)?
+        b.add(.Post, "/api/pair/start", 34)?
+        b.add(.Post, "/api/pair/approve", 35)?
+        b.add(.Post, "/api/pair/exchange", 36)?
+        b.add(.Get, "/api/pair/pending", 37)?
+        b.add(.Get, "/api/plugins", 38)?
+        b.add(.Post, "/api/plugins", 39)?
+        b.add(.Get, "/api/i18n/{lang}", 40)?
+        b.add(.Get, "/api/desktop", 41)?
+        b.add(.Post, "/api/desktop/autostart", 42)?
+        b.add(.Post, "/api/bridge/pair", 43)?
+        b.add(.Post, "/api/bridge/sniff", 44)?
+        b.add(.Get, "/api/bridge/detected", 45)?
+        b.add(.Post, "/api/bridge/detected/clear", 46)?
+        b.add(.Post, "/api/bridge/poll", 47)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -34,10 +58,11 @@ pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process
         }
         let route = req.route_id
         let s = motrix.core.settings.load()
-        if route >= 1 && route <= 22 {
+        let public_route = route == 0 || route == 23 || route == 34 || route == 36
+        if !public_route {
             if s.web.token.len() > 0 {
                 let token = req.bearer() ?? ""
-                if token != s.web.token {
+                if token != s.web.token && !motrix.core.pairing.verify(token.clone()) {
                     return error_json(401, "UNAUTHORIZED", "Missing or invalid bearer token")
                 }
             }
@@ -158,6 +183,134 @@ pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process
                 let all = try { motrix.core.db.list_tasks()? } catch { _ => Vec.new<motrix.core.db.Task>() }
                 let stats = motrix.core.tasks.stats(s, all.clone())
                 json_response(200, "{\"tasks\": ${std.json.encode(all)}, \"stats\": ${std.json.encode(stats)}}")
+            }
+            24 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let path = motrix.core.util.val_str(doc.clone(), "path") ?? ""
+                if path.len() == 0 { return error_json(400, "INVALID_REQUEST", "path is required") }
+                let output = motrix.core.util.val_str(doc.clone(), "output") ?? "${path}.torrent"
+                let announce = motrix.core.util.val_str(doc.clone(), "announce") ?? ""
+                let plen = motrix.core.util.val_u64(doc, "pieceLength")
+                let plen2 = if plen == 0 { 262144u64 } else { plen }
+                let res = motrix.core.torrent.create(path, output, announce, plen2)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(400, "TORRENT_CREATE_FAILED", res.error) }
+            }
+            25 => json_response(200, std.json.encode(motrix.core.legacy.detect())),
+            26 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let root = motrix.core.util.val_str(doc, "root") ?? ""
+                let rep = motrix.core.legacy.import_root(s, root)
+                if rep.ok { json_response(200, std.json.encode(rep)) } else { error_json(400, "LEGACY_IMPORT_FAILED", rep.error) }
+            }
+            27 => json_response(200, std.json.encode(motrix.core.media.detect(s))),
+            28 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let url = motrix.core.util.val_str(doc, "url") ?? ""
+                if url.len() == 0 { return error_json(400, "INVALID_REQUEST", "url is required") }
+                let res = motrix.core.media.resolve(s, url)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(422, "MEDIA_RESOLVE_FAILED", res.error) }
+            }
+            29 => {
+                let ip = query_value(req, "ip")
+                if ip.len() > 0 {
+                    let info = motrix.core.geoip.lookup(s, ip)
+                    json_response(200, std.json.encode(info))
+                } else {
+                    json_response(200, std.json.encode(motrix.core.geoip.status(s)))
+                }
+            }
+            30 => {
+                let res = motrix.core.geoip.update_database(s)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(502, "GEOIP_UPDATE_FAILED", res.error) }
+            }
+            31 => json_response(200, std.json.encode(motrix.core.nat.status(s))),
+            32 => {
+                let res = motrix.core.update.check(s)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(400, "UPDATE_CHECK_FAILED", res.error) }
+            }
+            33 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let url = motrix.core.util.val_str(doc.clone(), "url") ?? ""
+                let sha = motrix.core.util.val_str(doc.clone(), "sha256") ?? ""
+                let out_path = motrix.core.util.val_str(doc, "output") ?? "/tmp/motrix-update.bin"
+                if url.len() == 0 { return error_json(400, "INVALID_REQUEST", "url is required") }
+                let res = motrix.core.update.download(url, out_path, sha)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(502, "UPDATE_DOWNLOAD_FAILED", res.error) }
+            }
+            34 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => std.json.Value.Null }
+                let client = motrix.core.util.val_str(doc, "client") ?? "client"
+                match motrix.core.pairing.start(client) {
+                    .Some(r) => json_response(200, std.json.encode(r)),
+                    .None => error_json(500, "PAIR_FAILED", "Could not create pairing code"),
+                }
+            }
+            35 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let code = motrix.core.util.val_str(doc, "code") ?? ""
+                if motrix.core.pairing.approve(code.clone()) { json_response(200, "{\"approved\":true}") } else { error_json(404, "PAIR_NOT_FOUND", "Unknown or expired pairing code") }
+            }
+            36 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let code = motrix.core.util.val_str(doc, "code") ?? ""
+                match motrix.core.pairing.exchange(code) {
+                    .Some(token) => json_response(200, "{\"token\":${motrix.core.util.json_str(token)}}"),
+                    .None => error_json(404, "PAIR_NOT_APPROVED", "Pairing code is not approved or has expired"),
+                }
+            }
+            37 => json_response(200, std.json.encode(motrix.core.pairing.pending())),
+            38 => json_response(200, std.json.encode(motrix.core.plugins.list())),
+            39 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let action = motrix.core.util.val_str(doc.clone(), "action") ?? ""
+                let id = motrix.core.util.val_str(doc.clone(), "id") ?? ""
+                let res = if action == "install" {
+                    motrix.core.plugins.install(motrix.core.util.val_str(doc, "path") ?? "")
+                } else if action == "remove" {
+                    motrix.core.plugins.remove(id)
+                } else if action == "enable" {
+                    motrix.core.plugins.set_enabled(id, true)
+                } else if action == "disable" {
+                    motrix.core.plugins.set_enabled(id, false)
+                } else {
+                    motrix.core.plugins.MutateResult { ok: false, message: "unknown action".clone(), id: "".clone() }
+                }
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(400, "PLUGIN_ERROR", res.message) }
+            }
+            40 => {
+                let lang = id_param
+                json_response(200, motrix.core.i18n.all_translations(lang))
+            }
+            43 => {
+                match motrix.core.bridge.token() {
+                    .Some(token) => json_response(200, "{\"token\":${motrix.core.util.json_str(token)}}"),
+                    .None => error_json(500, "BRIDGE_ERROR", "Could not create a bridge token"),
+                }
+            }
+            44 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let url = motrix.core.util.val_str(doc.clone(), "url") ?? ""
+                let title = motrix.core.util.val_str(doc, "title") ?? ""
+                if url.len() == 0 { return error_json(400, "INVALID_REQUEST", "url is required") }
+                if motrix.core.bridge.record(url, title) { json_response(200, "{\"ok\":true}") } else { error_json(400, "INVALID_REQUEST", "unsupported URL") }
+            }
+            45 => json_response(200, std.json.encode(motrix.core.bridge.detected())),
+            46 => {
+                motrix.core.bridge.clear()
+                json_response(200, "{\"ok\":true}")
+            }
+            47 => {
+                sync_quiet(s)
+                let all = try { motrix.core.db.list_tasks()? } catch { _ => Vec.new<motrix.core.db.Task>() }
+                let stats = motrix.core.tasks.stats(s, all.clone())
+                json_response(200, "{\"tasks\": ${std.json.encode(all)}, \"stats\": ${std.json.encode(stats)}, \"detected\": ${std.json.encode(motrix.core.bridge.detected())}}")
+            }
+            41 => json_response(200, std.json.encode(motrix.core.desktop.status())),
+            42 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let enabled = motrix.core.util.val_bool(doc.clone(), "enabled")
+                let binary = motrix.core.util.val_str(doc, "binary") ?? motrix.core.desktop.self_binary()
+                if motrix.core.desktop.set_autostart(enabled, binary) { json_response(200, "{\"ok\":true}") } else { error_json(500, "DESKTOP_ERROR", "Could not update autostart") }
             }
             _ => error_json(404, "NOT_FOUND", "Not found"),
         }
@@ -456,7 +609,7 @@ fn handle_rpc(mut s: motrix.core.settings.Settings, body: str) -> http.Response 
             if !result.ok {
                 return rpc_error(id_text, -32000, result.error)
             }
-            let updated = motrix.core.settings.load()
+            let updated = s.clone()
             let _ = motrix.core.settings.save(updated.clone())
             let _ = motrix.core.aria2.apply_global_options(updated.clone())
             rpc_result(id_text, "{\"settings\": ${motrix.core.settings.masked_json(updated)}}")

@@ -214,6 +214,7 @@ pub fn create_task(s: motrix.core.settings.Settings, req: CreateRequest) -> Crea
         finishedAt: .None,
     }
     let _ = try { motrix.core.db.save_task(task.clone())? } catch { _ => () }
+    motrix.core.plugins.run_event(s.clone(), "added".clone(), task.id.clone(), task.name.clone(), task.infoHash ?? "".clone())
     // Immediately fetch status so the name/progress are right.
     let refreshed = refresh_task_fields(s, e, task.clone())
     CreateOutcome.Ok { task: refreshed }
@@ -371,12 +372,16 @@ pub fn sync_tasks(s: motrix.core.settings.Settings) -> Vec<motrix.core.db.Task> 
                             "Saved to ${updated.saveDir}".clone()
                         }
                         let _ = try { motrix.core.db.add_notification(kind, title, body, .Some(updated.id.clone()), motrix.core.util.now_ms())? } catch { _ => () }
+                        motrix.core.plugins.run_event(s.clone(), if updated.status == "error" { "error".clone() } else { "completed".clone() }, updated.id.clone(), updated.name.clone(), updated.infoHash ?? "".clone())
                     }
                     let _ = try { motrix.core.db.save_task(updated.clone())? } catch { _ => () }
                     out.push(move updated)
                 }
                 .None => {
-                    out.push(move task)
+                    match restore_missing(s.clone(), e.clone(), task.clone()) {
+                        .Some(restored) => out.push(move restored),
+                        .None => out.push(move task),
+                    }
                 }
             }
         } else {
@@ -384,6 +389,39 @@ pub fn sync_tasks(s: motrix.core.settings.Settings) -> Vec<motrix.core.db.Task> 
         }
     }
     out
+}
+
+fn restore_missing(s: motrix.core.settings.Settings, e: motrix.core.aria2.Engine, task: motrix.core.db.Task) -> Option<motrix.core.db.Task> needs { http.Client, sql.Db, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if task.status == "completed" || task.status == "error" || task.status == "removed" { return Option.None }
+    if task.uris.len() == 0 || task.kind == "torrent" { return Option.None }
+    let paused = task.status == "paused"
+    let req = CreateRequest {
+        uris: task.uris.clone(),
+        dir: task.saveDir.clone(),
+        paused,
+        referer: task.options.referer.clone(),
+        user_agent: task.options.userAgent.clone(),
+        headers: task.options.headers.clone(),
+        download_limit: task.options.downloadLimit,
+        upload_limit: task.options.uploadLimit,
+        torrent_b64: "".clone(),
+    }
+    let opts = build_aria_options(s, req, task.saveDir.clone())
+    let params = "[${str_array(task.uris.clone())}, $opts]"
+    let rep = motrix.core.aria2.call(e, "aria2.addUri", params)
+    if !rep.ok { return Option.None }
+    let gid = match rep.value.as_str() {
+        .Some(v) => v,
+        .None => return Option.None,
+    }
+    let updated = motrix.core.db.Task {
+        gid: gid.clone(),
+        status: if paused { "paused".clone() } else { "queued".clone() },
+        updatedAt: motrix.core.util.now_ms(),
+        ..task.clone()
+    }
+    let _ = try { motrix.core.db.save_task(updated.clone())?; () } catch { _ => () }
+    Option.Some(updated)
 }
 
 fn find_status(statuses: Vec<std.json.Value>, gid: str) -> Option<std.json.Value> {

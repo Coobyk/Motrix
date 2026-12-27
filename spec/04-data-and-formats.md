@@ -226,3 +226,30 @@ API errors use HTTP status + JSON `{"error": {"code": "...", "message": "..."}}`
 | `TORRENT_INVALID` | 400 | Bad torrent upload |
 | `UNAUTHORIZED` | 401 | Web token required / wrong |
 | `NOT_FOUND` | 404 | Unknown route |
+
+
+## Feature settings (Blood port)
+
+`settings.json` adds these sections (all defaulted and validated):
+
+```json
+{
+  "app": { "dashboardTiles": "engine,speed,upload,download,active,transfer" },
+  "geoip": { "enabled": true, "source": "loyalsoldier", "customUrl": "", "databasePath": "", "autoUpdate": false },
+  "nat": { "enabled": false, "provider": "natpmp", "gateway": "" },
+  "media": { "enabled": true, "ytdlpPath": "yt-dlp", "ffmpegPath": "ffmpeg", "preferredFormat": "best" },
+  "update": { "enabled": false, "channel": "stable", "manifestUrl": "" },
+  "plugins": { "enabled": true, "allowShell": false }
+}
+```
+
+`app.language` accepts the 20 supported locales (`en`, `zh-CN`, `zh-TW`, `ja`,
+`ko`, `de`, `fr`, `es`, `pt-BR`, `ru`, `it`, `nl`, `pl`, `tr`, `uk`, `vi`,
+`id`, `th`, `ar`, `fa`) or `system`.
+
+Plugin manifests live in `$MOTRIX_HOME/plugins/<id>.json`:
+
+```json
+{ "id": "my-hook", "name": "My Hook", "version": "1.0.0", "description": "",
+  "command": "/path/to/hook", "onAdded": false, "onCompleted": true, "onError": true, "enabled": true }
+```

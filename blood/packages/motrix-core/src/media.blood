@@ -1,0 +1,175 @@
+namespace motrix.core.media
+
+@derive(std.Json)
+pub struct Tools {
+    pub ytdlp: bool,
+    pub ffmpeg: bool,
+    pub ytdlp_path: str,
+    pub ffmpeg_path: str,
+}
+
+@derive(std.Json)
+pub struct ResolveOutcome {
+    pub ok: bool,
+    pub title: str,
+    pub url: str,
+    pub ext: str,
+    pub format_id: str,
+    pub thumbnail: str,
+    pub duration: u64,
+    pub error: str,
+}
+
+fn run_tool(program: str, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut c, a)
+    }
+    let out = try { std.sys.Process.run(c)? } catch { _ => return Option.None }
+    Option.Some(out)
+}
+
+fn tool_version(path: str) -> Option<str> needs { std.sys.Process } {
+    match run_tool(path.clone(), ["--version".clone()]) {
+        .Some(out) => {
+            let text = out.stdout.trim()
+            if text.len() > 0 {
+                for line in text.lines() {
+                    let l = line.trim()
+                    if l.len() > 0 { return Option.Some(motrix.core.util.owned(l)) }
+                }
+            }
+            Option.Some("available".clone())
+        }
+        .None => Option.None,
+    }
+}
+
+pub fn detect(s: motrix.core.settings.Settings) -> Tools needs { std.sys.Process } {
+    let y = tool_version(s.media.ytdlpPath.clone())
+    let f = tool_version(s.media.ffmpegPath.clone())
+    Tools {
+        ytdlp: y.is_some(),
+        ffmpeg: f.is_some(),
+        ytdlp_path: s.media.ytdlpPath.clone(),
+        ffmpeg_path: s.media.ffmpegPath.clone(),
+    }
+}
+
+fn empty_outcome(msg: str) -> ResolveOutcome {
+    ResolveOutcome {
+        ok: false,
+        title: "".clone(),
+        url: "".clone(),
+        ext: "".clone(),
+        format_id: "".clone(),
+        thumbnail: "".clone(),
+        duration: 0,
+        error: motrix.core.util.owned(msg),
+    }
+}
+
+fn pick_format(formats: std.json.Value) -> (str, str, str) {
+    let chosen_url = "".clone()
+    let chosen_ext = "".clone()
+    let chosen_id = "".clone()
+    let progressive_url = "".clone()
+    let progressive_ext = "".clone()
+    let progressive_id = "".clone()
+    let n = motrix.core.util.val_len(formats)
+    let i: u64 = 0
+    while i < n {
+        match motrix.core.util.val_at(formats.clone(), i) {
+            .Some(f) => {
+                let u = motrix.core.util.val_str(f.clone(), "url") ?? "".clone()
+                if u.len() > 0 {
+                    let vcodec = motrix.core.util.val_str(f.clone(), "vcodec") ?? "none".clone()
+                    let acodec = motrix.core.util.val_str(f.clone(), "acodec") ?? "none".clone()
+                    let ext = motrix.core.util.val_str(f.clone(), "ext") ?? "".clone()
+                    let id = motrix.core.util.val_str(f.clone(), "format_id") ?? "".clone()
+                    if vcodec != "none" && acodec != "none" {
+                        progressive_url = u.clone()
+                        progressive_ext = ext.clone()
+                        progressive_id = id.clone()
+                    }
+                    chosen_url = u
+                    chosen_ext = ext
+                    chosen_id = id
+                }
+            }
+            .None => {}
+        }
+        i += 1
+    }
+    if progressive_url.len() > 0 {
+        return (progressive_url, progressive_ext, progressive_id)
+    }
+    (chosen_url, chosen_ext, chosen_id)
+}
+
+pub fn resolve(s: motrix.core.settings.Settings, url: str) -> ResolveOutcome needs { std.sys.Process } {
+    if !s.media.enabled {
+        return empty_outcome("Media pipeline is disabled")
+    }
+    let args = Vec.new<str>()
+    args.push("-J".clone())
+    args.push("--no-playlist".clone())
+    args.push("--skip-download".clone())
+    args.push("--".clone())
+    args.push(url.clone())
+    let out = match run_tool(s.media.ytdlpPath.clone(), args) {
+        .Some(o) => o,
+        .None => return empty_outcome("yt-dlp is not available"),
+    }
+    if out.stdout.trim().len() == 0 {
+        return empty_outcome("yt-dlp returned no metadata")
+    }
+    let root = try { std.json.decode<std.json.Value>(out.stdout)? } catch { _ => {
+        return empty_outcome("yt-dlp returned invalid JSON")
+    } }
+    let title = motrix.core.util.val_str(root.clone(), "title") ?? "media".clone()
+    let direct = motrix.core.util.val_str(root.clone(), "url") ?? "".clone()
+    let ext = motrix.core.util.val_str(root.clone(), "ext") ?? "mp4".clone()
+    let thumbnail = motrix.core.util.val_str(root.clone(), "thumbnail") ?? "".clone()
+    let duration = motrix.core.util.val_u64(root.clone(), "duration")
+    let mut_url = direct
+    let mut_ext = ext
+    let mut_id = "".clone()
+    match motrix.core.util.val_get(root.clone(), "formats") {
+        .Some(formats) => {
+            let (u, e, id) = pick_format(formats)
+            if u.len() > 0 {
+                mut_url = u
+                mut_ext = e
+                mut_id = id
+            }
+        }
+        .None => {}
+    }
+    if mut_url.len() == 0 {
+        return empty_outcome("yt-dlp found no downloadable format")
+    }
+    ResolveOutcome {
+        ok: true,
+        title,
+        url: mut_url,
+        ext: mut_ext,
+        format_id: mut_id,
+        thumbnail,
+        duration,
+        error: "".clone(),
+    }
+}
+
+pub fn download(s: motrix.core.settings.Settings, url: str, dir: str) -> bool needs { std.sys.Process } {
+    let args = Vec.new<str>()
+    args.push("-f".clone())
+    args.push(s.media.preferredFormat.clone())
+    args.push("--no-playlist".clone())
+    if dir.len() > 0 {
+        args.push("-P".clone())
+        args.push(dir.clone())
+    }
+    args.push(url.clone())
+    run_tool(s.media.ytdlpPath.clone(), args) is .Some(_)
+}

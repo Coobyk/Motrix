@@ -63,6 +63,29 @@ engine (spawned and driven over JSON-RPC, exactly as upstream does).
   always uses a generated secret.
 - **Security / safety** — URL scheme allow-list (no `file://`), bounded input
   sizes, JSON escaping in API responses, generated aria2 RPC secret.
+- **Torrent creator** — bencode + SHA-1 `.torrent` builder for files and
+  directories (`motrix torrent-create`, `POST /api/torrents/create`).
+- **GeoIP** — MaxMind MMDB reader, database download (`loyalsoldier`,
+  `p3terx`, custom URL) and IP lookup (`motrix geoip`, `GET /api/geoip`).
+- **Media pipeline** — `yt-dlp`/`ffmpeg` detection, URL resolution and
+  downloads (`motrix media`, `POST /api/media/resolve`).
+- **Legacy import** — imports a v1 Motrix aria2 `download.session` profile
+  (`motrix legacy`, `POST /api/legacy/import`).
+- **Plugins** — declarative plugin manifests with `onAdded` / `onCompleted` /
+  `onError` shell hooks, enable/disable/remove (`motrix plugins`, `/api/plugins`,
+  BloodUI Plugins view).
+- **NAT mapping** — NAT-PMP packet codec + status via `natpmpc`/`upnpc`
+  (`motrix nat`, `GET /api/nat`).
+- **Auto-update** — manifest check and checksum-verified download
+  (`motrix update`, `GET /api/update`).
+- **Operator pairing & bridge** — device-code pairing and an HTTP polling
+  bridge for browser extensions (`/api/pair/*`, `/api/bridge/*`).
+- **Dashboard layout & i18n** — `app.dashboardTiles` layout and 20 UI
+  languages (`motrix i18n`, BloodUI `tr()`).
+- **OS integration & packaging** — XDG autostart, `magnet:`/`motrix:` handler
+  registration, and `packaging/build-packages.sh` (tar.gz + .deb).
+- **Session restore** — unfinished tasks missing from aria2 are re-added on
+  sync.
 
 ## What is not implemented (gaps)
 
@@ -71,25 +94,18 @@ full table):
 
 - **Browser web UI** — intentionally not ported; the native BloodUI desktop
   app is the UI.
-- **OS desktop integration** — no tray icon, native menus, startup
-  registration or `motrix://`/`magnet:` OS handlers (the BloodUI app is a plain
-  window).
-- **Plugin system** — QuickJS sandbox, permissions, plugin SDK, built-in
-  plugins, marketplace, plugin settings/logs.
-- **Browser extension bridge** — native messaging, pairing, remote extension
-  WebSocket protocol, media sniffing.
-- **UPnP / NAT-PMP** port mapping and diagnostics; **GeoIP** peer database.
-- **Media pipeline** — ffmpeg/yt-dlp detection, URL media resolution,
-  HLS/mux/sidecar handling, media settings.
-- **Legacy v1 import / migration** and legacy checkpoint activation.
-- **Torrent creator**; **app auto-update**; **OS packaging** (`.deb`, `.rpm`,
-  AppImage, Flatpak, Snap, Windows/macOS installer).
-- **Operator device-code pairing** for remote CLI and remote extension
-  pairing.
-- **Dashboard tile layout customisation**; full 20-language localisation (the
-  UI is English; `app.language` is stored for future use).
-- Upstream's **aria2 SQLite fork** (motrixapp/aria2) — the port uses stock
+- **OS tray icon / native menus** — Blood's `ui` package has no tray or menu
+  API (autostart, handler registration and URI parsing are implemented).
+- **QuickJS plugin sandbox / marketplace** — plugins are declarative manifests
+  with shell hooks rather than embedded JS.
+- **Native messaging / WebSocket extension protocol** — the bridge is an HTTP
+  polling API; upstream media sniffing in the browser is not included.
+- **HLS/DASH segment muxing** — media resolution hands the direct URL to
+  aria2 or `yt-dlp`; the port does not reimplement segment assembly.
+- **Upstream's aria2 SQLite fork** (motrixapp/aria2) — the port uses stock
   `aria2c`.
+- **Tray icon / native menus** — no API in Blood `ui`.
+- **Windows/macOS installers** — Linux packaging only so far.
 
 ## Build and run
 
@@ -100,7 +116,7 @@ Requirements: Blood 0.0.24 (pinned), Clang 16+ (with lld), and **aria2c** on
 cd blood
 blood pkg lock            # once; packages are pinned in package.lock
 blood check
-blood test                # 20 tests (core + headless BloodUI)
+blood test                # 27 tests (core + headless BloodUI)
 blood build motrix.cli.main -o ./build/motrix
 blood build motrix.ui.main -o ./build/motrix-ui
 ./build/motrix version
@@ -143,6 +159,16 @@ motrix settings list | get <key> | set <key> <value>
 motrix engine status | start | stop | restart
 motrix trackers list | add <url> | remove <url> | update | reset
 motrix serve [--bind HOST:PORT] [--port N]
+motrix torrent-create <path> [--output FILE] [--announce URL]
+motrix legacy detect | import [--root DIR]
+motrix media tools | resolve <url> | download <url> [--dir DIR]
+motrix geoip status | update | lookup <ip>
+motrix nat status
+motrix update check | download [--output FILE]
+motrix pair code [--client NAME] | list | approve <code> | token <code> | show-token
+motrix plugins list | install <plugin.json> | remove <id> | enable <id> | disable <id>
+motrix i18n list | get <lang> <key> | json <lang>
+motrix desktop status | autostart on|off | register-handler | uris ...
 motrix status | version
 ```
 
@@ -157,6 +183,13 @@ motrix status | version
 `GET /api/events`, `POST /rpc`. `GET /` returns a JSON info message because
 the UI is the native BloodUI app.
 
+Additional endpoints: `/api/torrents/create`, `/api/legacy`,
+`/api/legacy/import`, `/api/media`, `/api/media/resolve`, `/api/geoip`
+(`?ip=`), `/api/geoip/update`, `/api/nat`, `/api/update`,
+`/api/update/download`, `/api/pair/{start,approve,exchange,pending}`,
+`/api/plugins`, `/api/i18n/{lang}`, `/api/desktop`, `/api/desktop/autostart`,
+and the extension bridge at `/api/bridge/{pair,sniff,detected,poll}`.
+
 Errors are `{"error":{"code":"...","message":"..."}}` with the codes and
 statuses listed in [spec/04-data-and-formats.md](spec/04-data-and-formats.md).
 
@@ -169,6 +202,7 @@ blood/
   packages/motrix-server/   HTTP API, JSON-RPC
   packages/motrix-ui/       native BloodUI desktop app (`motrix-ui`)
   packages/motrix-cli/      the `motrix` binary
+packaging/                  .desktop files, systemd unit, tar.gz/.deb builder
   scripts/check.sh
 spec/                       port specification package
 PARITY.md                   feature-by-feature port report
@@ -182,7 +216,7 @@ Clang 21):
 
 - `blood pkg fetch` — 8 verified dependencies
 - `blood check` — ok
-- `blood test` — 20/20 passing (13 core + 7 headless BloodUI tests)
+- `blood test` — 27/27 passing (19 core + 8 headless BloodUI tests)
 - `blood build motrix.cli.main` — builds the `motrix` binary
 - `blood build motrix.ui.main` — builds the `motrix-ui` desktop binary
 - Real E2E: local fixture server → `motrix add` → download completes

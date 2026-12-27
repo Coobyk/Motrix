@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Motrix
+Comment=Download manager
+Exec=motrix-ui %u
+Terminal=false
+Categories=Network;FileTransfer;
+MimeType=x-scheme-handler/magnet;x-scheme-handler/motrix;

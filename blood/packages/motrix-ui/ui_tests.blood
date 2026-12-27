@@ -196,3 +196,28 @@ test "registered click handlers route through the app global" {
     let updated = cx.app.get_global<motrix.ui.state.UiState>()?
     assert updated.view == .Downloads
 }
+
+test "plugins view and dashboard tile layout render" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
+    let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
+    let state = sample_state()
+    state.plugins = [motrix.core.plugins.PluginManifest {
+        id: "hook-1".clone(), name: "Hook One".clone(), version: "1.0.0".clone(),
+        description: "test plugin".clone(), command: "".clone(), onAdded: false,
+        onCompleted: true, onError: false, enabled: true,
+    }]
+    state.view = .Plugins
+    let plugins = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert hitboxes_has(plugins, "act:plugin-disable:hook-1")
+    assert frame_text(plugins).contains("Hook One")
+    let settings = motrix.core.settings.Settings {}
+    settings.app.dashboardTiles = "engine,active".clone()
+    state.settings = .Some(settings)
+    state.view = .Dashboard
+    let dash = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    let dash_text = frame_text(dash)
+    assert dash_text.contains("ENGINE") && dash_text.contains("ACTIVE")
+    assert !dash_text.contains("TRANSFER")
+}

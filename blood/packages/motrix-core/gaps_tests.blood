@@ -1,0 +1,71 @@
+namespace motrix.core.tests
+
+test "sha1 and sha256 known vectors" {
+    assert motrix.core.torrent.sha1_hex(std.bytes.of_str("abc")) == "a9993e364706816aba3e25717850c26c9cd0d89d"
+    assert motrix.core.torrent.sha1_hex(std.bytes.of_str("")) == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    assert motrix.core.hash.sha256_hex(std.bytes.of_str("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert motrix.core.hash.sha256_hex(std.bytes.of_str("")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}
+
+test "i18n covers 20 languages with english fallback" {
+    assert motrix.core.i18n.languages().len() == 20
+    assert motrix.core.i18n.t("en".clone(), "nav.dashboard".clone()) == "Dashboard"
+    assert motrix.core.i18n.t("zh-CN".clone(), "nav.dashboard".clone()) == "仪表盘"
+    assert motrix.core.i18n.t("de".clone(), "btn.cancel".clone()) == "Abbrechen"
+    assert motrix.core.i18n.t("unknown-lang".clone(), "nav.downloads".clone()) == "Downloads"
+    assert motrix.core.i18n.normalize("zh-cn".clone()) == "zh-CN"
+    let json = motrix.core.i18n.all_translations("ja".clone())
+    assert json.contains("nav.dashboard") && json.contains("ダッシュボード")
+}
+
+test "legacy aria2 session parser reads uris and options" {
+    let text = "https://example.com/a.iso\n  dir=/tmp/dl\n  out=a.iso\n\nmagnet:?xt=urn:btih:abc123\n  dir=/tmp/bt\n\n"
+    let entries = motrix.core.legacy.parse_session(text)
+    assert entries.len() == 2
+    assert entries[0].uri == "https://example.com/a.iso"
+    assert entries[0].dir == "/tmp/dl"
+    assert entries[0].out == "a.iso"
+    assert entries[1].uri.starts_with("magnet:")
+    assert entries[1].dir == "/tmp/bt"
+}
+
+test "update version comparison" {
+    assert motrix.core.update.version_gt("0.2.0".clone(), "0.1.0".clone())
+    assert motrix.core.update.version_gt("v1.0.0".clone(), "0.9.9".clone())
+    assert !motrix.core.update.version_gt("0.1.0".clone(), "0.1.0".clone())
+    assert !motrix.core.update.version_gt("0.1.0".clone(), "0.1.1".clone())
+}
+
+test "natpmp packet encoding and decoding" {
+    let req = motrix.core.nat.encode_external_request()
+    assert req[0] == 0u8 && req[1] == 0u8
+    let map = motrix.core.nat.encode_map_request(21301u16, 3600u32)
+    assert map[1] == 1u8
+    assert map[4] == 0x53u8 && map[5] == 0x35u8
+    let ext: [u8; 12] = [0u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 203u8, 0u8, 113u8, 7u8]
+    let (res, ip) = motrix.core.nat.decode_external_response(ext)
+    assert res == 0 && ip == "203.0.113.7"
+    let mapped: [u8; 16] = [0u8, 129u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 83u8, 53u8, 0u8, 0u8, 14u8, 16u8]
+    let (r2, port, life) = motrix.core.nat.decode_map_response(mapped)
+    assert r2 == 0 && port == 21301 && life == 3600
+}
+
+test "new settings sections patch and read" {
+    let s = motrix.core.settings.Settings {}
+    let r = motrix.core.settings.apply_patch(mut s, "{\"geoip\":{\"enabled\":false,\"source\":\"p3terx\"},\"nat\":{\"provider\":\"upnp\"},\"media\":{\"ytdlpPath\":\"/usr/bin/yt-dlp\"},\"update\":{\"manifestUrl\":\"https://example.com/u.json\"},\"plugins\":{\"allowShell\":true}}")
+    assert r.ok
+    assert !s.geoip.enabled
+    assert s.geoip.source == "p3terx"
+    assert s.nat.provider == "upnp"
+    assert s.media.ytdlpPath == "/usr/bin/yt-dlp"
+    assert s.update.manifestUrl == "https://example.com/u.json"
+    assert s.plugins.allowShell
+    let k = motrix.core.settings.set_key(mut s, "app.dashboardTiles".clone(), "engine,active".clone())
+    assert k is .Ok
+    assert s.app.dashboardTiles == "engine,active"
+    let lang = motrix.core.settings.set_key(mut s, "app.language".clone(), "ja".clone())
+    assert lang is .Ok
+    assert s.app.language == "ja"
+    let bad = motrix.core.settings.set_key(mut s, "geoip.source".clone(), "nope".clone())
+    assert !(bad is .Ok)
+}

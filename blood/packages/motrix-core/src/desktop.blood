@@ -1,0 +1,113 @@
+namespace motrix.core.desktop
+
+@derive(std.Json)
+pub struct OsStatus {
+    pub autostart: bool,
+    pub autostart_path: str,
+    pub handler: bool,
+    pub handler_path: str,
+    pub binary: str,
+}
+
+pub fn autostart_path() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_CONFIG_HOME") {
+        .Some(xdg) => if xdg.trim().len() > 0 { std.path.join(xdg, "autostart/motrix.desktop".clone()) } else { std.path.join(home_dir(), ".config/autostart/motrix.desktop".clone()) },
+        .None => std.path.join(home_dir(), ".config/autostart/motrix.desktop".clone()),
+    }
+}
+
+fn home_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("HOME") ?? "/tmp".clone()
+}
+
+pub fn handler_path() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_DATA_HOME") {
+        .Some(xdg) => if xdg.trim().len() > 0 { std.path.join(xdg, "applications/motrix.desktop".clone()) } else { std.path.join(home_dir(), ".local/share/applications/motrix.desktop".clone()) },
+        .None => std.path.join(home_dir(), ".local/share/applications/motrix.desktop".clone()),
+    }
+}
+
+fn desktop_entry(binary: str, autostart: bool) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("[Desktop Entry]\n")
+    b.push_str("Type=Application\n")
+    b.push_str("Name=Motrix\n")
+    b.push_str("Comment=Download manager\n")
+    b.push_str("Exec=${binary}")
+    if !autostart { b.push_str(" %u") }
+    b.push_str("\n")
+    if autostart {
+        b.push_str("X-GNOME-Autostart-enabled=true\n")
+    } else {
+        b.push_str("Terminal=false\n")
+        b.push_str("Categories=Network;FileTransfer;\n")
+        b.push_str("MimeType=x-scheme-handler/magnet;x-scheme-handler/motrix;\n")
+    }
+    b.to_str() ?? ""
+}
+
+fn write_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let dir = std.path.parent(path.clone()) ?? ".".clone()
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; () } catch { _ => () }
+    let bytes = std.bytes.of_str(text)
+    try { std.sys.Fs.write_atomic(path, bytes)?; true } catch { _ => false }
+}
+
+pub fn set_autostart(enable: bool, binary: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let path = autostart_path()
+    if enable {
+        return write_file(path, desktop_entry(binary, true))
+    }
+    let exists = std.sys.Fs.exists(path.clone()) ?? false
+    if exists {
+        motrix.core.util.remove_file(path)
+    }
+    true
+}
+
+pub fn register_handler(binary: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let path = handler_path()
+    if !write_file(path.clone(), desktop_entry(binary, false)) { return false }
+    let c = std.sys.command("sh".clone())
+    std.sys.arg(mut c, "-c".clone())
+    std.sys.arg(mut c, "update-desktop-database \"$(dirname '${path}'))\" >/dev/null 2>&1 || true".clone())
+    let _ = try { let _ = std.sys.Process.run(c)?; true } catch { _ => false }
+    true
+}
+
+pub fn unregister_handler() needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let path = handler_path()
+    if std.sys.Fs.exists(path.clone()) ?? false {
+        motrix.core.util.remove_file(path)
+    }
+}
+
+pub fn self_binary() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("MOTRIX_BIN") {
+        .Some(v) => if v.trim().len() > 0 { motrix.core.util.owned(v) } else { "motrix-ui".clone() },
+        .None => "motrix-ui".clone(),
+    }
+}
+
+pub fn extract_uris(args: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for a in args {
+        let lower = std.text.lower(a)
+        if lower.starts_with("magnet:") || lower.starts_with("motrix://") {
+            out.push(motrix.core.util.owned(a))
+        }
+    }
+    out
+}
+
+pub fn status() -> OsStatus needs { std.sys.Fs, std.sys.Env } {
+    let auto = autostart_path()
+    let handler = handler_path()
+    OsStatus {
+        autostart: std.sys.Fs.exists(auto.clone()) ?? false,
+        autostart_path: auto,
+        handler: std.sys.Fs.exists(handler.clone()) ?? false,
+        handler_path: handler,
+        binary: self_binary(),
+    }
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Motrix headless download server
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/motrix serve --bind 127.0.0.1:8080
+Environment=MOTRIX_HOME=%h/.config/Motrix
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

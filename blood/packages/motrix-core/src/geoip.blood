@@ -1,0 +1,367 @@
+namespace motrix.core.geoip
+
+@derive(std.Json)
+pub struct GeoInfo {
+    pub ok: bool,
+    pub ip: str,
+    pub country_code: str,
+    pub country_name: str,
+    pub continent_code: str,
+    pub error: str,
+}
+
+@derive(std.Json)
+pub struct GeoStatus {
+    pub configured: bool,
+    pub database_path: str,
+    pub exists: bool,
+    pub size: u64,
+    pub database_type: str,
+    pub node_count: u64,
+    pub record_size: u64,
+    pub ip_version: u64,
+}
+
+const MARKER: str = "MaxMind.com"
+
+fn find_marker(db: [u8]) -> Option<u64> {
+    let m = std.bytes.of_str("MaxMind.com")
+    if db.len() < m.len() + 3 { return Option.None }
+    let start = if db.len() > 131072 { db.len() - 131072 } else { 0 }
+    let i: u64 = db.len() - m.len()
+    let found = false
+    let pos: u64 = 0
+    while i > start {
+        if db[i - 3] == 0xABu8 && db[i - 2] == 0xCDu8 && db[i - 1] == 0xEFu8 {
+            let same = true
+            let j: u64 = 0
+            while j < m.len() {
+                if db[i + j] != m[j] { same = false; break }
+                j += 1
+            }
+            if same {
+                pos = i - 3
+                found = true
+                break
+            }
+        }
+        i -= 1
+    }
+    if !found { return Option.None }
+    Option.Some(pos + 3 + m.len())
+}
+
+fn read_u64_be(db: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    let i: u64 = 0
+    while i < n && at + i < db.len() {
+        v = (v << 8) | db[at + i].to_u64()
+        i += 1
+    }
+    v
+}
+
+struct Cursor { pos: u64 }
+
+fn decode_size(db: [u8], ctrl: u8, pos: u64) -> (u64, u64) {
+    let size = (ctrl & 0x1F).to_u64()
+    if size < 29 { return (size, pos) }
+    if size == 29 { return (29 + db[pos].to_u64(), pos + 1) }
+    if size == 30 { return (285 + read_u64_be(db, pos, 2), pos + 2) }
+    (65821 + read_u64_be(db, pos, 3), pos + 3)
+}
+
+fn decode_pointer(db: [u8], ctrl: u8, pos: u64, data_start: u64) -> (u64, u64) {
+    let psize = ((ctrl >> 3) & 0x3).to_u64() + 1
+    let prefix = (ctrl & 0x7).to_u64()
+    let ptr = prefix << (8 * psize)
+    let i: u64 = 0
+    while i < psize {
+        ptr = (ptr << 8) | db[pos + i].to_u64()
+        i += 1
+    }
+    (data_start + ptr, pos + psize)
+}
+
+fn decode_string(db: [u8], size: u64, pos: u64) -> (str, u64) {
+    let end = std.num.min(pos + size, db.len())
+    (std.text.from_utf8_slice(db[pos..end]) ?? "", end)
+}
+
+fn decode_key(db: [u8], offset: u64, data_start: u64) -> (str, u64) {
+    let ctrl = db[offset]
+    let ty = (ctrl >> 5).to_u64()
+    if ty == 1 {
+        let (ptr, next) = decode_pointer(db, ctrl, offset + 1, data_start)
+        let ctrl2 = db[ptr]
+        let (sz, p2) = decode_size(db, ctrl2, ptr + 1)
+        let (s, _) = decode_string(db, sz, p2)
+        return (s, next)
+    }
+    if ty == 0 {
+        let extpos = offset + 1
+        let (sz, p2) = decode_size(db, ctrl, extpos + 1)
+        let (s, _) = decode_string(db, sz, p2)
+        return (s, p2)
+    }
+    let (sz, p2) = decode_size(db, ctrl, offset + 1)
+    decode_string(db, sz, p2)
+}
+
+fn put_map(mut out: std.Map<str, str>, prefix: str, db: [u8], offset: u64, data_start: u64, depth: u64) -> u64 {
+    if depth > 12 || offset >= db.len() { return db.len() }
+    let ctrl = db[offset]
+    let ty = (ctrl >> 5).to_u64()
+    let pos = offset + 1
+    if ty == 0 {
+        if pos >= db.len() { return db.len() }
+        ty = db[pos].to_u64() + 7
+        pos += 1
+    }
+    if ty == 1 {
+        let (ptr, next) = decode_pointer(db, ctrl, offset + 1, data_start)
+        let _ = put_map(mut out, prefix, db, ptr, data_start, depth + 1)
+        return next
+    }
+    let (size, p2) = decode_size(db, ctrl, pos)
+    pos = p2
+    match ty {
+        2 => {
+            let (s, next) = decode_string(db, size, pos)
+            if prefix.len() > 0 { out.insert(motrix.core.util.owned(prefix), motrix.core.util.owned(s)) }
+            next
+        }
+        3 => {
+            let next = pos + 8
+            if prefix.len() > 0 { out.insert(motrix.core.util.owned(prefix), "double".clone()) }
+            next
+        }
+        4 => {
+            let next = pos + size
+            if prefix.len() > 0 { out.insert(motrix.core.util.owned(prefix), "bytes".clone()) }
+            next
+        }
+        5 | 6 | 8 | 9 | 10 => {
+            let n = read_u64_be(db, pos, size)
+            if prefix.len() > 0 { out.insert(motrix.core.util.owned(prefix), std.text.show(n)) }
+            pos + size
+        }
+        7 => {
+            let p = pos
+            let i: u64 = 0
+            while i < size && p < db.len() {
+                let (k, pnext) = decode_key(db, p, data_start)
+                let child = if prefix.len() == 0 { motrix.core.util.owned(k) } else { "${prefix}.${k}" }
+                p = put_map(mut out, child, db, pnext, data_start, depth + 1)
+                i += 1
+            }
+            p
+        }
+        11 => {
+            let p = pos
+            let i: u64 = 0
+            while i < size && p < db.len() {
+                let child = "${prefix}[${i}]"
+                p = put_map(mut out, child, db, p, data_start, depth + 1)
+                i += 1
+            }
+            p
+        }
+        14 => {
+            if prefix.len() > 0 {
+                let v = if size != 0 { "true" } else { "false" }
+                out.insert(motrix.core.util.owned(prefix), v.clone())
+            }
+            pos
+        }
+        15 => {
+            if prefix.len() > 0 { out.insert(motrix.core.util.owned(prefix), "float".clone()) }
+            pos + 4
+        }
+        _ => pos,
+    }
+}
+
+pub struct Meta {
+    pub node_count: u64,
+    pub record_size: u64,
+    pub ip_version: u64,
+    pub database_type: str,
+    pub search_tree_size: u64,
+    pub data_start: u64,
+}
+
+fn read_meta(db: [u8]) -> Option<Meta> {
+    let at = find_marker(db)?
+    let m = std.Map.new<str, str>()
+    let _ = put_map(mut m, "", db, at, at, 0)
+    let node_count = motrix.core.util.parse_u64_opt(m.get("node_count") ?? "") ?? 0
+    let record_size = motrix.core.util.parse_u64_opt(m.get("record_size") ?? "") ?? 0
+    let ip_version = motrix.core.util.parse_u64_opt(m.get("ip_version") ?? "") ?? 0
+    let database_type = m.get("database_type") ?? "".clone()
+    if node_count == 0 || (record_size != 24 && record_size != 28 && record_size != 32) {
+        return Option.None
+    }
+    let node_size = record_size / 4
+    let tree = node_count * node_size
+    Option.Some(Meta { node_count, record_size, ip_version, database_type, search_tree_size: tree, data_start: tree + 16 })
+}
+
+fn read_node(db: [u8], meta: Meta, node: u64) -> (u64, u64) {
+    let size = meta.record_size / 4
+    let off = node * size
+    if off + size > db.len() { return (meta.node_count, meta.node_count) }
+    if meta.record_size == 24 {
+        let left = read_u64_be(db, off, 3)
+        let right = read_u64_be(db, off + 3, 3)
+        return (left, right)
+    }
+    if meta.record_size == 28 {
+        let mid = db[off + 3].to_u64()
+        let left = ((mid & 0xF0) << 20) | read_u64_be(db, off, 3)
+        let right = ((mid & 0x0F) << 24) | read_u64_be(db, off + 4, 3)
+        return (left, right)
+    }
+    let left = read_u64_be(db, off, 4)
+    let right = read_u64_be(db, off + 4, 4)
+    (left, right)
+}
+
+fn parse_ipv4(ip: str) -> Option<[u8; 4]> {
+    let out: [u8; 4] = [0u8; 4]
+    let parts = ip.trim().split(".")
+    if parts.len() != 4 { return Option.None }
+    let i = 0u64
+    for p in parts {
+        let n = motrix.core.util.parse_u64_opt(p) ?? 256
+        if n > 255 { return Option.None }
+        out[i] = n.to_u8()
+        i += 1
+    }
+    Option.Some(out)
+}
+
+pub fn lookup_bytes(db: [u8], meta: Meta, bits: Vec<u8>, bit_len: u64) -> GeoInfo {
+    let node: u64 = 0
+    let i: u64 = 0
+    while i < bit_len {
+        let byte = bits[i / 8].to_u64()
+        let bit = (byte >> (7 - (i % 8))) & 1u64
+        let (left, right) = read_node(db, meta, node)
+        let rec = if bit != 0u64 { right } else { left }
+        if rec == meta.node_count {
+            return GeoInfo { ok: false, ip: "".clone(), country_code: "".clone(), country_name: "".clone(), continent_code: "".clone(), error: "not found".clone() }
+        }
+        if rec > meta.node_count {
+            let ptr = meta.search_tree_size + (rec - meta.node_count)
+            let m = std.Map.new<str, str>()
+            let _ = put_map(mut m, "", db, ptr, meta.data_start, 0)
+            let code = (m.get("country.iso_code") ?? m.get("registered_country.iso_code") ?? "").clone()
+            let name = (m.get("country.names.en") ?? m.get("registered_country.names.en") ?? "").clone()
+            let cont = (m.get("continent.code") ?? "").clone()
+            return GeoInfo { ok: code.len() > 0, ip: "".clone(), country_code: code, country_name: name, continent_code: cont, error: "".clone() }
+        }
+        node = rec
+        i += 1
+    }
+    GeoInfo { ok: false, ip: "".clone(), country_code: "".clone(), country_name: "".clone(), continent_code: "".clone(), error: "not found".clone() }
+}
+
+pub fn lookup(s: motrix.core.settings.Settings, ip: str) -> GeoInfo needs { std.sys.Fs, std.sys.Env } {
+    let path = database_path(s)
+    if path.len() == 0 {
+        return GeoInfo { ok: false, ip: motrix.core.util.owned(ip), country_code: "".clone(), country_name: "".clone(), continent_code: "".clone(), error: "geoip database not configured".clone() }
+    }
+    let db = try { std.sys.Fs.read(path)? } catch { _ => {
+        return GeoInfo { ok: false, ip: motrix.core.util.owned(ip), country_code: "".clone(), country_name: "".clone(), continent_code: "".clone(), error: "geoip database not found".clone() }
+    } }
+    let meta = match read_meta(db.view_of()) {
+        .Some(m) => m,
+        .None => return GeoInfo { ok: false, ip: motrix.core.util.owned(ip), country_code: "".clone(), country_name: "".clone(), continent_code: "".clone(), error: "invalid geoip database".clone() },
+    }
+    let bits = Vec.new<u8>()
+    let bit_len: u64 = 32
+    if ip.contains(":") {
+        return GeoInfo { ok: false, ip: motrix.core.util.owned(ip), country_code: "".clone(), country_name: "".clone(), continent_code: "".clone(), error: "IPv6 lookup not supported".clone() }
+    }
+    match parse_ipv4(ip.clone()) {
+        .Some(v4) => {
+            if meta.ip_version == 6 {
+                for _ in 0..12 { bits.push(0u8) }
+                for b in v4 { bits.push(b) }
+                bit_len = 128
+            } else {
+                for b in v4 { bits.push(b) }
+            }
+        }
+        .None => return GeoInfo { ok: false, ip: motrix.core.util.owned(ip), country_code: "".clone(), country_name: "".clone(), continent_code: "".clone(), error: "invalid IP address".clone() },
+    }
+    let info = lookup_bytes(db.view_of(), meta, bits, bit_len)
+    info.ip = motrix.core.util.owned(ip)
+    info
+}
+
+pub fn database_path(s: motrix.core.settings.Settings) -> str needs { std.sys.Env } {
+    let custom = s.geoip.databasePath.trim()
+    if custom.len() > 0 { return motrix.core.util.owned(custom) }
+    std.path.join(motrix.core.paths.home(), "geoip/Country.mmdb".clone())
+}
+
+pub fn source_url(s: motrix.core.settings.Settings) -> str {
+    if s.geoip.source == "p3terx" {
+        return "https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/GeoLite2-Country.mmdb".clone()
+    }
+    if s.geoip.source == "custom" { return s.geoip.customUrl.trim().clone() }
+    "https://github.com/Loyalsoldier/geoip/releases/latest/download/Country.mmdb".clone()
+}
+
+pub fn status(s: motrix.core.settings.Settings) -> GeoStatus needs { std.sys.Fs, std.sys.Env } {
+    let path = database_path(s)
+    let exists = std.sys.Fs.exists(path.clone()) ?? false
+    let size = 0u64
+    let db_type = "".clone()
+    let node_count = 0u64
+    let record_size = 0u64
+    let ip_version = 0u64
+    if exists {
+        let st = try { std.sys.Fs.lstat(path.clone())? } catch { _ => std.sys.Stat { kind: std.sys.FileKind.Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } }
+        size = st.len
+        let read = try { std.sys.Fs.read(path.clone())? } catch { _ => Vec.new<u8>() }
+        match read_meta(read.view_of()) {
+            .Some(m) => {
+                db_type = m.database_type
+                node_count = m.node_count
+                record_size = m.record_size
+                ip_version = m.ip_version
+            }
+            .None => {}
+        }
+    }
+    GeoStatus { configured: path.len() > 0, database_path: path, exists, size, database_type: db_type, node_count, record_size, ip_version }
+}
+
+@derive(std.Json)
+pub struct UpdateResult { pub ok: bool, pub path: str, pub size: u64, pub error: str }
+
+pub fn update_database(s: motrix.core.settings.Settings) -> UpdateResult needs { http.Client, std.sys.Fs, std.sys.Env } {
+    let url = source_url(s.clone())
+    if url.len() == 0 {
+        return UpdateResult { ok: false, path: "".clone(), size: 0, error: "no geoip source URL configured".clone() }
+    }
+    let (got, data, err) = motrix.core.fetch.get_bytes(url.clone())
+    if !got {
+        return UpdateResult { ok: false, path: database_path(s), size: 0, error: err }
+    }
+    if data.len() < 100 {
+        return UpdateResult { ok: false, path: database_path(s), size: data.len(), error: "geoip download was empty".clone() }
+    }
+    let path = database_path(s.clone())
+    let dir = std.path.parent(path.clone()) ?? ".".clone()
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; () } catch { _ => () }
+    let size = data.len()
+    let wrote = try { std.sys.Fs.write(path.clone(), data)?; true } catch { _ => false }
+    if !wrote {
+        return UpdateResult { ok: false, path, size, error: "could not write geoip database".clone() }
+    }
+    UpdateResult { ok: true, path, size, error: "".clone() }
+}

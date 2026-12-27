@@ -62,6 +62,22 @@ the seeded fixture state and compare with `spec/assets/screenshots/`:
 | D6 | Dark theme | Toggle to dark; colors match the dark reference screenshots (backgrounds, text contrast, card borders). |
 | D7 | Responsive | 390 px viewport: sidebar collapses, tasks remain usable. |
 
+## F. Gap-closure checks
+
+| # | Check | Acceptance |
+|---|---|---|
+| F1 | Torrent creator | `motrix torrent-create DIR --announce URL` writes a bencoded `.torrent`; `aria2c --show-files` reads it; info hash matches. |
+| F2 | Legacy import | `motrix legacy import --root DIR` imports an aria2 `download.session` and tasks appear in `motrix list`. |
+| F3 | GeoIP | `motrix geoip update` downloads an MMDB (redirects followed); `motrix geoip lookup 8.8.8.8` returns a country code. |
+| F4 | Media | `motrix media tools` reports yt-dlp/ffmpeg presence; resolve returns a direct URL when yt-dlp is installed. |
+| F5 | Plugins | `motrix plugins install manifest.json`; `onAdded`/`onCompleted` hooks run with `MOTRIX_*` env; enable/disable works. |
+| F6 | Update | Local manifest served over HTTP; `motrix update check` reports an available version; `update download` writes the file + verifies SHA-256. |
+| F7 | Pairing | `motrix pair code` → approve → token; `/api/pair/*` works and bearer token verifies. |
+| F8 | Bridge | `POST /api/bridge/sniff` stores a detected URL; `GET /api/bridge/detected` returns it. |
+| F9 | Desktop | `motrix desktop autostart on` creates the XDG autostart file; `register-handler` writes the magnet handler entry; `uris` extracts magnet/Motrix links. |
+| F10 | i18n | All 20 locales load; `motrix i18n get ja nav.dashboard` returns a translated label; `/api/i18n/zh-CN` returns valid JSON. |
+| F11 | Packaging | `packaging/build-packages.sh` produces `.tar.gz` and `.deb` with both binaries and desktop entries. |
+
 ## E. CLI parity
 
 | # | Check | Acceptance |

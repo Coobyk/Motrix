@@ -24,6 +24,16 @@ fn usage() needs { std.sys.Stdio } {
     out("  settings list | get <key> | set <key> <value>\n")
     out("  engine status | start | stop | restart\n")
     out("  trackers list | add <url> | remove <url> | update | reset\n")
+    out("  torrent-create <path> [--output FILE] [--announce URL] [--piece-length BYTES]\n")
+    out("  legacy detect | import [--root DIR]\n")
+    out("  media tools | resolve <url> | download <url> [--dir DIR]\n")
+    out("  geoip status | update | lookup <ip>\n")
+    out("  nat status\n")
+    out("  update check | download [--output FILE]\n")
+    out("  pair code [--client NAME] | list | approve <code> | token <code> | show-token | set-token <token>\n")
+    out("  plugins list | install <plugin.json> | remove <id> | enable <id> | disable <id>\n")
+    out("  i18n list | get <lang> <key> | json <lang>\n")
+    out("  desktop status | autostart on|off | register-handler | uris ...\n")
     out("  serve [--bind HOST:PORT] [--port N]\n")
     out("  version | --version | -V\n")
 }
@@ -52,7 +62,9 @@ fn has_flag(args: Vec<str>, name: str) -> bool {
 fn is_value_flag(s: str) -> bool {
     s == "--dir" || s == "--referer" || s == "--header" || s == "--torrent"
         || s == "--filter" || s == "--search" || s == "--bind" || s == "--port"
-        || s == "--interval"
+        || s == "--interval" || s == "--output" || s == "--announce" || s == "--piece-length"
+        || s == "--root" || s == "--client" || s == "--manifest" || s == "--format"
+        || s == "--ip" || s == "--lang" || s == "--binary" || s == "--limit"
 }
 
 fn positional(args: Vec<str>) -> Vec<str> {
@@ -298,7 +310,7 @@ fn cmd_settings(mut s: motrix.core.settings.Settings, args: Vec<str>) -> u8 need
         if key.len() == 0 { return set_err("usage: motrix settings set <key> <value>") }
         match motrix.core.settings.set_key(mut s, key.clone(), value) {
             .Ok => {
-                let updated = motrix.core.settings.load()
+                let updated = s.clone()
                 let _ = motrix.core.settings.save(updated.clone())
                 if motrix.core.aria2.ensure_engine(updated.clone()) {
                     let _ = motrix.core.aria2.apply_global_options(updated)
@@ -444,6 +456,238 @@ fn serve_run(args: Vec<str>) -> u8 needs { http.App, http.Client, std.sys.Stdio,
     0
 }
 
+fn cmd_torrent(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let pos = positional(args.clone())
+    let src = motrix.core.util.owned(pos.get_view(0) ?? "")
+    if src.len() == 0 { return set_err("usage: motrix torrent-create <path> [--output FILE] [--announce URL] [--piece-length BYTES]") }
+    let out_path = arg_flag(args.clone(), "--output".clone()) ?? "${src}.torrent"
+    let announce = arg_flag(args.clone(), "--announce".clone()) ?? ""
+    let plen = motrix.core.util.parse_u64_opt(arg_flag(args.clone(), "--piece-length".clone()) ?? "") ?? 262144u64
+    let res = motrix.core.torrent.create(src, out_path, announce, plen)
+    if !res.ok { return set_err(res.error) }
+    out("${res.path}\ninfo hash: ${res.info_hash}\npieces: ${res.piece_count}\nbytes: ${res.total_bytes}\nfiles: ${res.file_count}\n")
+    0
+}
+
+fn cmd_legacy(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, sql.Db } {
+    let pos = positional(args.clone())
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "detect")
+    if sub == "detect" {
+        let res = motrix.core.legacy.detect()
+        if res.found {
+            out("found ${res.entries.len()} legacy tasks in ${res.root}\n")
+            0
+        } else {
+            set_err(res.error)
+        }
+    } else if sub == "import" {
+        let root = arg_flag(args.clone(), "--root".clone()) ?? motrix.core.legacy.detect().root
+        if root.len() == 0 { return set_err("no legacy profile found; pass --root DIR") }
+        let rep = motrix.core.legacy.import_root(s, root)
+        if !rep.ok { return set_err(rep.error) }
+        out("imported ${rep.imported}, skipped ${rep.skipped}\n")
+        0
+    } else {
+        set_err("usage: motrix legacy [detect|import --root DIR]")
+    }
+}
+
+fn cmd_media(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let pos = positional(args.clone())
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "tools")
+    if sub == "tools" {
+        let t = motrix.core.media.detect(s)
+        out("yt-dlp: ${if t.ytdlp { "available" } else { "missing" }} (${t.ytdlp_path})\n")
+        out("ffmpeg: ${if t.ffmpeg { "available" } else { "missing" }} (${t.ffmpeg_path})\n")
+        0
+    } else if sub == "resolve" {
+        let url = motrix.core.util.owned(pos.get_view(1) ?? "")
+        if url.len() == 0 { return set_err("usage: motrix media resolve <url>") }
+        let r = motrix.core.media.resolve(s, url)
+        if !r.ok { return set_err(r.error) }
+        out("title: ${r.title}\nurl: ${r.url}\next: ${r.ext}\nformat: ${r.format_id}\nduration: ${r.duration}\n")
+        0
+    } else if sub == "download" {
+        let url = motrix.core.util.owned(pos.get_view(1) ?? "")
+        if url.len() == 0 { return set_err("usage: motrix media download <url> [--dir DIR]") }
+        let dir = arg_flag(args.clone(), "--dir".clone()) ?? ""
+        if motrix.core.media.download(s, url, dir) { out("downloaded\n"); 0 } else { set_err("yt-dlp download failed") }
+    } else {
+        set_err("usage: motrix media [tools|resolve <url>|download <url>]")
+    }
+}
+
+fn cmd_geoip(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
+    let pos = positional(args.clone())
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "status")
+    if sub == "status" {
+        let st = motrix.core.geoip.status(s)
+        out("database: ${st.database_path}\nexists: ${if st.exists { "yes" } else { "no" }}\nsize: ${st.size}\ntype: ${st.database_type}\nnodes: ${st.node_count}\nrecord_size: ${st.record_size}\nip_version: ${st.ip_version}\n")
+        0
+    } else if sub == "update" {
+        let r = motrix.core.geoip.update_database(s)
+        if !r.ok { return set_err(r.error) }
+        out("updated ${r.path} (${r.size} bytes)\n")
+        0
+    } else if sub == "lookup" {
+        let ip = motrix.core.util.owned(pos.get_view(1) ?? arg_flag(args.clone(), "--ip".clone()) ?? "")
+        if ip.len() == 0 { return set_err("usage: motrix geoip lookup <ip>") }
+        let info = motrix.core.geoip.lookup(s, ip)
+        if !info.ok { return set_err(info.error) }
+        out("${info.ip} ${info.country_code} ${info.country_name} ${info.continent_code}\n")
+        0
+    } else {
+        set_err("usage: motrix geoip [status|update|lookup <ip>]")
+    }
+}
+
+fn cmd_nat(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let _ = args
+    let st = motrix.core.nat.status(s)
+    out("provider: ${st.provider}\ngateway: ${st.gateway}\nok: ${if st.ok { "yes" } else { "no" }}\nexternal: ${st.external_ip}\nmapped port: ${st.mapped_port}\n")
+    if st.error.len() > 0 { out("note: ${st.error}\n") }
+    0
+}
+
+fn cmd_update(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, http.Client } {
+    let pos = positional(args.clone())
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "check")
+    let c = motrix.core.update.check(s)
+    if !c.ok { return set_err(c.error) }
+    if sub == "check" {
+        out("current: ${c.current}\nlatest: ${c.latest}\navailable: ${if c.available { "yes" } else { "no" }}\n")
+        if c.notes.len() > 0 { out("notes: ${c.notes}\n") }
+        0
+    } else if sub == "download" {
+        if c.url.len() == 0 { return set_err("manifest has no download URL") }
+        let out_path = arg_flag(args.clone(), "--output".clone()) ?? "/tmp/motrix-update.bin"
+        let r = motrix.core.update.download(c.url, out_path, c.sha256)
+        if !r.ok { return set_err(r.error) }
+        out("downloaded ${r.path} (${r.size} bytes)\n")
+        0
+    } else {
+        set_err("usage: motrix update [check|download --output FILE]")
+    }
+}
+
+fn cmd_pair(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, sql.Db } {
+    let pos = positional(args.clone())
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "code")
+    if sub == "code" {
+        let client = arg_flag(args.clone(), "--client".clone()) ?? "cli"
+        match motrix.core.pairing.start(client) {
+            .Some(r) => { out("${r.code}\n"); 0 }
+            .None => set_err("could not create pairing code"),
+        }
+    } else if sub == "list" {
+        let list = motrix.core.pairing.pending()
+        if list.len() == 0 { out("no pending pairing requests\n"); return 0 }
+        for r in list {
+            out("${r.code}  client=${r.client}  approved=${if r.approved { "yes" } else { "no" }}\n")
+        }
+        0
+    } else if sub == "approve" {
+        let code = motrix.core.util.owned(pos.get_view(1) ?? "")
+        if motrix.core.pairing.approve(code.clone()) { out("approved $code\n"); 0 } else { set_err("unknown or expired pairing code") }
+    } else if sub == "token" {
+        let code = motrix.core.util.owned(pos.get_view(1) ?? "")
+        match motrix.core.pairing.exchange(code) {
+            .Some(t) => { out("${t}\n"); 0 }
+            .None => set_err("pairing code is not approved or has expired"),
+        }
+    } else if sub == "show-token" {
+        match motrix.core.pairing.operator_token() {
+            .Some(t) => { out("${t}\n"); 0 }
+            .None => set_err("no operator token yet"),
+        }
+    } else if sub == "set-token" {
+        let token = motrix.core.util.owned(pos.get_view(1) ?? "")
+        if token.len() == 0 { return set_err("usage: motrix pair set-token <token>") }
+        if motrix.core.pairing.set_operator_token(token) { out("operator token updated\n"); 0 } else { set_err("could not save operator token") }
+    } else {
+        set_err("usage: motrix pair [code|list|approve CODE|token CODE|show-token|set-token TOKEN]")
+    }
+}
+
+fn cmd_plugins(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+    let pos = positional(args.clone())
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "list")
+    if sub == "list" {
+        let list = motrix.core.plugins.list()
+        if list.len() == 0 { out("no plugins installed\n"); return 0 }
+        for m in list {
+            out("${m.id}  ${m.name} ${m.version}  ${if m.enabled { "enabled" } else { "disabled" }}\n")
+        }
+        0
+    } else if sub == "install" {
+        let path = motrix.core.util.owned(pos.get_view(1) ?? arg_flag(args.clone(), "--manifest".clone()) ?? "")
+        if path.len() == 0 { return set_err("usage: motrix plugins install <plugin.json>") }
+        let r = motrix.core.plugins.install(path)
+        if r.ok { out("${r.message}\n"); 0 } else { set_err(r.message) }
+    } else if sub == "remove" {
+        let id = motrix.core.util.owned(pos.get_view(1) ?? "")
+        let r = motrix.core.plugins.remove(id)
+        if r.ok { out("${r.message}\n"); 0 } else { set_err(r.message) }
+    } else if sub == "enable" || sub == "disable" {
+        let id = motrix.core.util.owned(pos.get_view(1) ?? "")
+        let r = motrix.core.plugins.set_enabled(id, sub == "enable")
+        if r.ok { out("${r.message}\n"); 0 } else { set_err(r.message) }
+    } else {
+        set_err("usage: motrix plugins [list|install FILE|remove ID|enable ID|disable ID]")
+    }
+}
+
+fn cmd_i18n(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let pos = positional(args.clone())
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "list")
+    if sub == "list" {
+        for lang in motrix.core.i18n.languages() { out("${lang}\n") }
+        0
+    } else if sub == "get" {
+        let lang = motrix.core.util.owned(pos.get_view(1) ?? "")
+        let key = motrix.core.util.owned(pos.get_view(2) ?? "")
+        if lang.len() == 0 || key.len() == 0 { return set_err("usage: motrix i18n get <lang> <key>") }
+        out("${motrix.core.i18n.t(lang, key)}\n")
+        0
+    } else if sub == "json" {
+        let lang = motrix.core.util.owned(pos.get_view(1) ?? arg_flag(args.clone(), "--lang".clone()) ?? "en")
+        out("${motrix.core.i18n.all_translations(lang)}\n")
+        0
+    } else {
+        set_err("usage: motrix i18n [list|get <lang> <key>|json <lang>]")
+    }
+}
+
+fn cmd_desktop(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let pos = positional(args.clone())
+    let sub = motrix.core.util.owned(pos.get_view(0) ?? "status")
+    if sub == "status" {
+        let st = motrix.core.desktop.status()
+        out("autostart: ${if st.autostart { "yes" } else { "no" }} (${st.autostart_path})\n")
+        out("handler: ${if st.handler { "yes" } else { "no" }} (${st.handler_path})\n")
+        out("binary: ${st.binary}\n")
+        0
+    } else if sub == "autostart" {
+        let mode = motrix.core.util.owned(pos.get_view(1) ?? "on")
+        let binary = arg_flag(args.clone(), "--binary".clone()) ?? motrix.core.desktop.self_binary()
+        if motrix.core.desktop.set_autostart(mode != "off", binary) {
+            out("autostart ${mode}\n")
+            0
+        } else {
+            set_err("could not update autostart")
+        }
+    } else if sub == "register-handler" {
+        let binary = arg_flag(args.clone(), "--binary".clone()) ?? motrix.core.desktop.self_binary()
+        if motrix.core.desktop.register_handler(binary) { out("magnet handler registered\n"); 0 } else { set_err("could not register handler") }
+    } else if sub == "uris" {
+        let uris = motrix.core.desktop.extract_uris(args.clone())
+        for u in uris { out("${u}\n") }
+        0
+    } else {
+        set_err("usage: motrix desktop [status|autostart on|off|register-handler|uris ...]")
+    }
+}
+
 pub fn main() -> u8 fails { sql.Error } {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.Signals.Live, std.sys.SystemStdio, std.sys.Tty.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.sys.Env.Snapshot, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
         let args = std.os.args()
@@ -496,6 +740,16 @@ pub fn main() -> u8 fails { sql.Error } {
                 if cmd == "settings" || cmd == "config" { return cmd_settings(mut s, rest) }
                 if cmd == "engine" { return cmd_engine(s, rest) }
                 if cmd == "trackers" { return cmd_trackers(mut s, rest) }
+                if cmd == "torrent-create" || cmd == "torrent" { return cmd_torrent(rest) }
+                if cmd == "legacy" { return cmd_legacy(s, rest) }
+                if cmd == "media" { return cmd_media(s, rest) }
+                if cmd == "geoip" { return cmd_geoip(s, rest) }
+                if cmd == "nat" { return cmd_nat(s, rest) }
+                if cmd == "update" { return cmd_update(s, rest) }
+                if cmd == "pair" { return cmd_pair(rest) }
+                if cmd == "plugins" || cmd == "plugin" { return cmd_plugins(s, rest) }
+                if cmd == "i18n" { return cmd_i18n(rest) }
+                if cmd == "desktop" { return cmd_desktop(rest) }
                 if cmd == "status" {
                     let e = motrix.core.aria2.engine_for(s)
                     let alive = motrix.core.aria2.is_alive(e)

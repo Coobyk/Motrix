@@ -1,7 +1,7 @@
 namespace motrix.ui.state
 
 @derive(Copy, Eq)
-pub enum View { Dashboard, Downloads, Trackers, Notifications, Settings }
+pub enum View { Dashboard, Downloads, Trackers, Notifications, Plugins, Settings }
 
 pub struct UiState {
     pub view: View = .Dashboard,
@@ -25,6 +25,8 @@ pub struct UiState {
     pub trackers: Vec<str> = [],
     pub notifications: Vec<motrix.core.db.Notification> = [],
     pub unread: u64 = 0,
+    pub plugins: Vec<motrix.core.plugins.PluginManifest> = [],
+    pub lang: str = "en",
     pub dark: bool = false,
 }
 
@@ -65,6 +67,7 @@ pub fn apply_click(mut state: UiState, name: str) -> bool {
     if name == "nav:downloads" { state.view = .Downloads; return true }
     if name == "nav:trackers" { state.view = .Trackers; return true }
     if name == "nav:notifications" { state.view = .Notifications; return true }
+    if name == "nav:plugins" { state.view = .Plugins; return true }
     if name == "nav:settings" { state.view = .Settings; return true }
     if name == "open-add" {
         state.add_open = true

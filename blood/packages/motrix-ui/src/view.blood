@@ -46,6 +46,10 @@ pub fn palette(dark: bool) -> Palette {
     }
 }
 
+fn tr(state: motrix.ui.state.UiState, key: str) -> str {
+    motrix.core.i18n.t(state.lang.clone(), key.clone())
+}
+
 fn t(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
     bloodui.text(s.clone()).font_size(bloodui.px(size)).text_color(color)
 }
@@ -106,11 +110,12 @@ fn sidebar(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let engine_color = if state.engine_ready { p.ok } else { p.err }
     bloodui.div().flex_col().w(.Px(220.0)).h_full().p(14.0).gap(4.0).bg(p.bg)
         .child(t("Motrix", 20.0, p.text).px(10.0).py(8.0))
-        .child(nav_item("Dashboard".clone(), "nav:dashboard".clone(), state.view == .Dashboard, p, 0))
-        .child(nav_item("Downloads".clone(), "nav:downloads".clone(), state.view == .Downloads, p, 0))
-        .child(nav_item("Trackers".clone(), "nav:trackers".clone(), state.view == .Trackers, p, 0))
-        .child(nav_item("Notifications".clone(), "nav:notifications".clone(), state.view == .Notifications, p, state.unread))
-        .child(nav_item("Settings".clone(), "nav:settings".clone(), state.view == .Settings, p, 0))
+        .child(nav_item(tr(state.clone(), "nav.dashboard".clone()), "nav:dashboard".clone(), state.view == .Dashboard, p, 0))
+        .child(nav_item(tr(state.clone(), "nav.downloads".clone()), "nav:downloads".clone(), state.view == .Downloads, p, 0))
+        .child(nav_item(tr(state.clone(), "nav.trackers".clone()), "nav:trackers".clone(), state.view == .Trackers, p, 0))
+        .child(nav_item(tr(state.clone(), "nav.notifications".clone()), "nav:notifications".clone(), state.view == .Notifications, p, state.unread))
+        .child(nav_item(tr(state.clone(), "nav.plugins".clone()), "nav:plugins".clone(), state.view == .Plugins, p, 0))
+        .child(nav_item(tr(state.clone(), "nav.settings".clone()), "nav:settings".clone(), state.view == .Settings, p, 0))
         .child(bloodui.div().flex_1())
         .child(t(engine_label, 12.0, engine_color).px(10.0))
         .child(btn(if state.dark { "Light theme".clone() } else { "Dark theme".clone() }, "theme-toggle".clone(), p, false))
@@ -164,7 +169,24 @@ fn filtered_tasks(state: motrix.ui.state.UiState) -> Vec<motrix.core.db.Task> {
     out
 }
 
-fn dashboard_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+fn dashboard_tiles(state: motrix.ui.state.UiState) -> Vec<str> {
+    let raw = match state.settings.clone() {
+        .Some(settings) => settings.app.dashboardTiles.clone(),
+        .None => "engine,speed,upload,download,active,transfer".clone(),
+    }
+    let out = Vec.new<str>()
+    for part in raw.split(",") {
+        let item = part.trim()
+        if item.len() > 0 { out.push(motrix.ui.state.owned(item)) }
+    }
+    if out.len() == 0 {
+        out.push("engine".clone())
+        out.push("active".clone())
+    }
+    out
+}
+
+fn dashboard_card(id: str, state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let s = state.stats.clone() ?? motrix.core.tasks.Stats {
         active: 0, waiting: 0, stopped: 0, downloadSpeed: 0, uploadSpeed: 0,
         totalDownloaded: 0, totalUploaded: 0, downloading: 0, seeding: 0,
@@ -181,29 +203,36 @@ fn dashboard_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .Some(set) => motrix.core.util.format_speed(set.engine.maxOverallUploadLimit.to_i64()),
         .None => "0 B/s".clone(),
     }
+    if id == "engine" { return card("ENGINE".clone(), engine_title, engine_sub, p) }
+    if id == "speed" { return card("DOWNLOAD LIMIT".clone(), dl_limit, "engine.maxOverallDownloadLimit".clone(), p) }
+    if id == "upload" { return card("UPLOAD LIMIT".clone(), ul_limit, "engine.maxOverallUploadLimit".clone(), p) }
+    if id == "download" { return card("DOWNLOAD".clone(), motrix.core.util.format_speed(s.downloadSpeed.to_i64()), "current download speed".clone(), p) }
+    if id == "active" { return card("ACTIVE".clone(), "${active}", "${s.downloading} downloading · ${s.queued} waiting · ${s.seeding} seeding".clone(), p) }
+    if id == "transfer" { return card("TRANSFER".clone(), motrix.core.util.format_bytes(s.totalDownloaded.to_i64()), "total downloaded".clone(), p) }
+    if id == "history" { return card("HISTORY".clone(), "${s.completed}", "${s.error} failed · ${s.paused} paused".clone(), p) }
+    card(id.clone(), "".clone(), "".clone(), p)
+}
+
+fn dashboard_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let ids = dashboard_tiles(state.clone())
     let row1 = bloodui.div().flex_row().gap(14.0)
-        .child(card("ENGINE".clone(), engine_title, engine_sub, p))
-        .child(card("DOWNLOAD LIMIT".clone(), dl_limit, "settings.engine.maxOverallDownloadLimit".clone(), p))
-        .child(card("UPLOAD LIMIT".clone(), ul_limit, "settings.engine.maxOverallUploadLimit".clone(), p))
-        .child(card("ACTIVE".clone(), "${active}", "${s.downloading} downloading · ${s.queued} waiting · ${s.seeding} seeding".clone(), p))
     let row2 = bloodui.div().flex_row().gap(14.0)
-        .child(card("DOWNLOAD".clone(), motrix.core.util.format_speed(s.downloadSpeed.to_i64()), "current download speed".clone(), p))
-        .child(card("UPLOAD".clone(), motrix.core.util.format_speed(s.uploadSpeed.to_i64()), "current upload speed".clone(), p))
-        .child(card("TRANSFER".clone(), motrix.core.util.format_bytes(s.totalDownloaded.to_i64()), "total downloaded".clone(), p))
-        .child(card("HISTORY".clone(), "${s.completed}", "${s.error} failed · ${s.paused} paused".clone(), p))
+    let i: u64 = 0
+    for id in ids {
+        let c = dashboard_card(id, state.clone(), p)
+        if i < 4 { row1 = row1.child(c) } else { row2 = row2.child(c) }
+        i += 1
+    }
     let mut_list = bloodui.div().flex_col().gap(8.0)
     let shown = 0u64
     for task in state.tasks.clone() {
-        if shown < 5 {
-            mut_list = mut_list.child(task_row(task, p))
-        }
+        if shown < 5 { mut_list = mut_list.child(task_row(task, p)) }
         shown = shown + 1
     }
     let recent = if shown == 0 { empty_state("No downloads yet".clone(), p) } else { mut_list }
-    bloodui.div().flex_col().gap(14.0).flex_1()
-        .child(row1)
-        .child(row2)
-        .child(recent)
+    let root = bloodui.div().flex_col().gap(14.0).flex_1().child(row1)
+    if i > 4 { root = root.child(row2) }
+    root.child(recent)
 }
 
 fn filter_btn(label: str, value: str, state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
@@ -296,6 +325,28 @@ fn notifications_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div
     bloodui.div().flex_col().gap(12.0).flex_1().child(head).child(body)
 }
 
+fn plugins_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let head = bloodui.div().flex_row().items_center().gap(8.0)
+        .child(t("${state.plugins.len()} plugins".clone(), 13.0, p.muted))
+        .child(bloodui.div().flex_1())
+        .child(t("Install a plugin with: motrix plugins install <plugin.json>".clone(), 11.0, p.muted))
+    let mut_list = bloodui.div().flex_col().gap(8.0)
+    for m in state.plugins.clone() {
+        let status = if m.enabled { "Enabled".clone() } else { "Disabled".clone() }
+        let toggle_label = if m.enabled { "Disable".clone() } else { "Enable".clone() }
+        let toggle_id = if m.enabled { "act:plugin-disable:${m.id}" } else { "act:plugin-enable:${m.id}" }
+        mut_list = mut_list.child(bloodui.div().flex_row().items_center().gap(8.0).p(10.0).rounded(10.0).bg(p.panel)
+            .child(bloodui.div().flex_col().flex_1().gap(2.0)
+                .child(t("${m.name} ${m.version}".clone(), 14.0, p.text))
+                .child(t(m.description.clone(), 12.0, p.muted)))
+            .child(pill(status, if m.enabled { p.ok } else { p.muted }, p.pill))
+            .child(btn(toggle_label, toggle_id, p, false))
+            .child(btn("Remove".clone(), "act:plugin-remove:${m.id}".clone(), p, false)))
+    }
+    let body = if state.plugins.len() == 0 { empty_state("No plugins installed".clone(), p) } else { mut_list }
+    bloodui.div().flex_col().gap(12.0).flex_1().child(head).child(body)
+}
+
 fn setting_row(state: motrix.ui.state.UiState, key: str, label: str, p: Palette) -> bloodui.Div {
     let value = match state.settings.clone() {
         .Some(s) => motrix.core.settings.get_key(s, key.clone()) ?? "".clone(),
@@ -320,6 +371,7 @@ fn settings_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(setting_row(state.clone(), "app.theme".clone(), "Theme (system/light/dark)".clone(), p))
         .child(setting_row(state.clone(), "app.language".clone(), "Language".clone(), p))
         .child(setting_row(state.clone(), "app.minimizeToTray".clone(), "Minimize to tray".clone(), p))
+        .child(setting_row(state.clone(), "app.dashboardTiles".clone(), "Dashboard tiles (comma separated)".clone(), p))
         .child(t("Downloads", 15.0, p.text).py(4.0))
         .child(setting_row(state.clone(), "engine.maxConcurrentDownloads".clone(), "Max concurrent downloads".clone(), p))
         .child(setting_row(state.clone(), "engine.maxConnectionPerServer".clone(), "Connections per server".clone(), p))
@@ -337,6 +389,14 @@ fn settings_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(t("Network", 15.0, p.text).py(4.0))
         .child(setting_row(state.clone(), "engine.rpcPort".clone(), "RPC port".clone(), p))
         .child(setting_row(state.clone(), "engine.proxy".clone(), "Proxy (http:// or socks5://)".clone(), p))
+        .child(t("Features", 15.0, p.text).py(4.0))
+        .child(setting_row(state.clone(), "geoip.enabled".clone(), "GeoIP enabled".clone(), p))
+        .child(setting_row(state.clone(), "geoip.source".clone(), "GeoIP source (loyalsoldier/p3terx/custom)".clone(), p))
+        .child(setting_row(state.clone(), "media.enabled".clone(), "Media pipeline enabled".clone(), p))
+        .child(setting_row(state.clone(), "media.ytdlpPath".clone(), "yt-dlp path".clone(), p))
+        .child(setting_row(state.clone(), "nat.enabled".clone(), "NAT mapping enabled".clone(), p))
+        .child(setting_row(state.clone(), "update.manifestUrl".clone(), "Update manifest URL".clone(), p))
+        .child(setting_row(state.clone(), "plugins.allowShell".clone(), "Allow plugin shell commands".clone(), p))
     bloodui.div().flex_col().gap(10.0).flex_1()
         .child(t(hint, 12.0, p.muted))
         .child(panel)
@@ -368,6 +428,7 @@ fn header(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .Downloads => "Downloads".clone(),
         .Trackers => "Trackers".clone(),
         .Notifications => "Notifications".clone(),
+        .Plugins => "Plugins".clone(),
         .Settings => "Settings".clone(),
     }
     let msg = if state.message.len() > 0 {
@@ -390,6 +451,7 @@ pub fn view(state: motrix.ui.state.UiState) -> bloodui.Div {
         .Downloads => downloads_view(state.clone(), p),
         .Trackers => trackers_view(state.clone(), p),
         .Notifications => notifications_view(state.clone(), p),
+        .Plugins => plugins_view(state.clone(), p),
         .Settings => settings_view(state.clone(), p),
     }
     let root = bloodui.div().relative().flex_row().size_full().bg(p.bg).text_color(p.text)

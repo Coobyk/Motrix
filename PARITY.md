@@ -6,8 +6,8 @@
 - Port: the standalone Blood workspace in [`blood/`](blood/README.md).
 - Spec: [`spec/`](spec/README.md).
 - Verified: fresh Heaven sandbox (Ubuntu, `aria2c 1.37.0`, Blood 0.0.24,
-  Clang 21): `blood pkg fetch`, `blood check`, `blood test` (20/20, including
-  7 headless BloodUI tests), `blood build` for `motrix` and `motrix-ui`, plus a
+  Clang 21): `blood pkg fetch`, `blood check`, `blood test` (27/27, including
+  8 headless BloodUI tests), `blood build` for `motrix` and `motrix-ui`, plus a
   real 2 MiB HTTP download with matching SHA-256 and the HTTP API responding.
 
 Legend: **Port** — implemented and covered by tests / E2E · **Difference** —
@@ -41,20 +41,20 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 7 headless BloodUI tests; screens in spec |
 | Engine restart | `engine-supervisor.ts` | `aria2.blood` `stop_engine`/`ensure_engine` | Port | `POST /api/engine/restart` |
 | Web auth token | `operator-auth.ts` | `server.blood` + `serve_run` | Port (simple bearer) | 401/200 E2E |
-| Session restore on start | `session-manager.ts` | `aria2.session` + `sync_tasks` | Partial | aria2 session load; DB re-bind on poll |
-| App icon / default handler / tray / startup | Electron main | — | Gap | desktop-shell features |
+| Session restore on start | `session-manager.ts` | `aria2.session` + `sync_tasks` (`restore_missing`) | Port | re-adds unfinished non-torrent tasks missing from aria2 |
+| App handler / startup / tray | Electron main | `motrix-core/src/desktop.blood`, `packaging/` | Port (no tray) | autostart file, `magnet:` handler desktop entry, URI extraction; tray needs OS API absent in Blood `ui` |
 | Browser web UI | `src/renderer` (React) | — | Gap (intentional) | native BloodUI app replaces it |
-| Plugin sandbox + marketplace | `core/plugin/*` | — | Gap | documented in README |
-| Browser extension bridge / pairing | `core/bridge/*` | — | Gap | |
-| UPnP / NAT-PMP | `core/nat/*` | — | Gap | |
-| GeoIP peer database | `core/geoip/*` | — | Gap | |
-| Media pipeline (ffmpeg/yt-dlp/HLS/mux) | `core/media/*`, `ffmpeg/*` | — | Gap | |
-| Legacy v1 import / migration | `core/legacy-import/*` | — | Gap | |
-| Torrent creator | `server/routes/torrent-creator.ts` | — | Gap | |
-| App auto-update / OS packaging | `electron-builder`, `app-update-service` | — | Gap | Linux single binary only |
-| Operator device-code pairing for remote CLI | `operator-admin.ts` | — | Gap | local loopback only |
-| Dashboard tile layout customisation | `dashboard-layout.ts` | — | Gap | fixed layout |
-| Full 20-language localisation | `shared/locales` | — | Gap | en UI; language setting present |
+| Plugin system + marketplace | `core/plugin/*` | `motrix-core/src/plugins.blood`, BloodUI Plugins view | Port (manifest hooks, not QuickJS) | install/enable/disable/remove; `onAdded`/`onCompleted`/`onError` shell hooks; 7 UI tests + CLI |
+| Browser extension bridge / pairing | `core/bridge/*` | `motrix-core/src/{bridge,pairing}.blood`, `/api/bridge/*` | Port (HTTP polling bridge, not WS/native messaging) | pair token, sniffed-link recording, poll snapshot |
+| UPnP / NAT-PMP | `core/nat/*` | `motrix-core/src/nat.blood` | Port (status + external `upnpc`/`natpmpc`, packet codec) | protocol encode/decode unit tests; CLI `nat status` |
+| GeoIP peer database | `core/geoip/*` | `motrix-core/src/geoip.blood` | Port (MMDB reader, download, lookup) | `/api/geoip`, CLI `geoip`, unit tests |
+| Media pipeline | `core/media/*` | `motrix-core/src/media.blood` | Port (yt-dlp detect/resolve/download) | CLI `media`, `/api/media` |
+| Legacy v1 import | `core/legacy-import/*` | `motrix-core/src/legacy.blood` | Port (aria2 `download.session` profile) | CLI `legacy detect|import`, `/api/legacy` |
+| Torrent creator | `server/routes/torrent-creator.ts` | `motrix-core/src/torrent.blood` | Port (bencode + SHA-1, file/dir) | CLI `torrent-create`, `/api/torrents/create` |
+| App auto-update / OS packaging | `electron-builder`, `app-update-service` | `motrix-core/src/{update,hash}.blood`, `packaging/` | Port (manifest check/download + tar.gz/.deb script) | CLI `update`; packaging script |
+| Operator device-code pairing | `operator-admin.ts` | `motrix-core/src/pairing.blood` | Port (code/approve/exchange token) | CLI `pair`, `/api/pair/*` |
+| Dashboard tile layout customisation | `dashboard-layout.ts` | `app.dashboardTiles` setting + BloodUI `dashboard_card` | Port | settings + UI render |
+| Full localisation | `shared/locales` | `motrix-core/src/i18n.blood` (20 languages) | Port (UI labels) | CLI `i18n`, BloodUI `tr()`; unit test |
 
 ## Known differences
 
@@ -64,7 +64,9 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
    at launch (the settings schema keeps Motrix's 1–64 range). Upstream's SQLite
    persistence fork and legacy checkpoint features are not used.
 2. **Transport.** The app talks to aria2 over HTTP JSON-RPC (loopback) rather
-   than WebSocket; all needed methods are available.
+   than WebSocket; all needed methods are available. The browser-extension
+   bridge is an HTTP polling API (`/api/bridge/*`) rather than the upstream
+   WebSocket/native-messaging protocol.
 3. **UI** is a native BloodUI (`bloodui` GPUI-style) window with Dashboard /
    Downloads / Trackers / Notifications / Settings, add-download dialog,
    light/dark themes, task actions and scrollable lists. It aims for layout
@@ -80,17 +82,18 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
    `notifications`, `kv`) and `settings.json`; it does not read an upstream
    Motrix profile.
 6. **Session restore.** aria2's `aria2.session` resumes transfers; the task
-   table re-binds by GID during sync. Tasks queued/paused in DB but absent from
-   aria2 are left as-is (no automatic re-add yet).
+   table re-binds by GID during sync. Unfinished HTTP/magnet tasks in the DB
+   but missing from aria2 are re-added automatically; torrent tasks rely on
+   aria2's session file (torrent bytes are not persisted).
 7. **`/api/events`** returns a JSON snapshot instead of a long-lived SSE
    stream; the native UI polls `tasks`/`stats`/notifications every 400 ms.
 
 ## Unported (must be accepted or scheduled)
 
-The gap rows above: plugin system, browser-extension bridge, NAT/UPnP, GeoIP,
-media/ffmpeg/yt-dlp pipeline, legacy migration, torrent creator, auto-update,
-OS packaging/tray/startup, remote pairing, dashboard layout, full localisation,
-browser web UI.
+Remaining gaps: browser web UI (intentional), OS tray icon (no API in Blood
+`ui`), and the upstream custom `aria2` fork. The plugin system runs declarative
+shell hooks rather than an embedded QuickJS sandbox, and the media pipeline
+relies on external `yt-dlp`/`ffmpeg` binaries.
 
 ## Legacy scan
 

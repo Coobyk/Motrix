@@ -75,24 +75,26 @@ nice parity; **Gap** = explicitly not ported.
 
 ## Out of scope
 
-These Motrix features are **not** ported and are reported as gaps in
-`PARITY.md`:
+Recently closed gaps (implemented in the Blood port, see `PARITY.md`):
 
-- Plugin system: QuickJS sandbox, permissions, plugin SDK, built-in plugins
-  (filename template, page scraper, URL resolver), plugin marketplace,
-  plugin logs/UPdates.
-- Browser extension bridge: native messaging host, paired extension sessions,
-  remote extension WebSocket protocol, media sniffing.
-- NAT / UPnP / NAT-PMP port mapping and diagnostics.
-- GeoIP peer database and geo lookups.
-- Media pipeline: ffmpeg/yt-dlp detection, URL media resolution, HLS/mux
-  merging, media settings.
-- Legacy v1 profile import/migration and in-place activation.
-- Torrent creator.
-- App auto-update, AppImage/Flatpak/Snap/Windows/macOS packaging and system
-  integration (default handlers, startup registration, tray).
-- Operator device-code pairing for remote CLI; remote extension pairing;
-  NAS identity/settings sync.
-- Dashboard tile layout customisation and the "activity heat map" history
-  beyond 7 days.
-- Full 20-language localisation (English + Simplified Chinese only).
+- Plugin manifests with `onAdded`/`onCompleted`/`onError` shell hooks,
+  install/enable/disable/remove and a BloodUI Plugins view (declarative hooks
+  instead of the QuickJS sandbox).
+- Browser-extension bridge over HTTP polling (`/api/bridge/*`) plus device-code
+  operator pairing (`/api/pair/*`).
+- NAT-PMP packet codec and `natpmpc`/`upnpc` status; GeoIP MMDB reader,
+  database download and lookup.
+- Media pipeline: yt-dlp/ffmpeg detection, URL resolution and downloads.
+- Legacy v1 import from an aria2 `download.session` profile.
+- Torrent creator (bencode + SHA-1 for files and directories).
+- Update manifest check + checksum-verified download; tar.gz/.deb packaging
+  script; XDG autostart and `magnet:`/`motrix:` handler registration.
+- Dashboard tile layout (`app.dashboardTiles`), 20-language UI localisation.
+- Session restore: unfinished tasks missing from aria2 are re-added.
+
+Still out of scope:
+
+- Browser web UI (the native BloodUI app is the UI).
+- OS tray icon and native menus (no Blood `ui` API).
+- Full QuickJS plugin sandbox / marketplace, native-messaging extension host,
+  HLS/DASH segment muxing, Windows/macOS installers, upstream aria2 fork.

@@ -1,0 +1,143 @@
+namespace motrix.core.plugins
+
+@derive(std.Json)
+pub struct PluginManifest {
+    pub id: str,
+    pub name: str,
+    pub version: str,
+    pub description: str,
+    pub command: str = "",
+    pub onAdded: bool = false,
+    pub onCompleted: bool = false,
+    pub onError: bool = false,
+    pub enabled: bool = true,
+}
+
+@derive(std.Json)
+pub struct MutateResult {
+    pub ok: bool,
+    pub message: str,
+    pub id: str,
+}
+
+pub fn plugins_dir() -> str needs { std.sys.Env } {
+    std.path.join(motrix.core.paths.home(), "plugins".clone())
+}
+
+fn manifest_path(id: str) -> str needs { std.sys.Env } {
+    std.path.join(plugins_dir(), "${id}.json")
+}
+
+fn valid_id(id: str) -> bool {
+    let ok = id.len() > 0 && id.len() <= 64
+    if !ok { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let is_lower = c >= 97 && c <= 122
+        let is_digit = c >= 48 && c <= 57
+        if !(is_lower || is_digit || c == 45 || c == 95) { return false }
+    }
+    true
+}
+
+pub fn list() -> Vec<PluginManifest> needs { std.sys.Fs, std.sys.Env } {
+    let out = Vec.new<PluginManifest>()
+    let dir = plugins_dir()
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => return out }
+    for e in entries {
+        if !e.name.ends_with(".json") { continue }
+        let path = std.path.join(plugins_dir(), e.name.clone())
+        let text = try { std.sys.Fs.read_text(path)? } catch { _ => continue }
+        let m = try { std.json.decode<PluginManifest>(text)? } catch { _ => continue }
+        out.push(m)
+    }
+    out
+}
+
+pub fn find(id: str) -> Option<PluginManifest> needs { std.sys.Fs, std.sys.Env } {
+    for m in list() {
+        let owned_m = m.clone()
+        if owned_m.id == id { return Option.Some(owned_m) }
+    }
+    Option.None
+}
+
+pub fn install(path: str) -> MutateResult needs { std.sys.Fs, std.sys.Env } {
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => {
+        return MutateResult { ok: false, message: "plugin manifest could not be read".clone(), id: "".clone() }
+    } }
+    let m = try { std.json.decode<PluginManifest>(text)? } catch { _ => {
+        return MutateResult { ok: false, message: "plugin manifest is invalid".clone(), id: "".clone() }
+    } }
+    if !valid_id(m.id.clone()) {
+        return MutateResult { ok: false, message: "plugin id must be lowercase letters, digits, - or _".clone(), id: m.id }
+    }
+    let dir = plugins_dir()
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; () } catch { _ => () }
+    let out = manifest_path(m.id.clone())
+    let data = std.bytes.Bytes.new()
+    data.push_str(std.json.encode(m.clone()))
+    let wrote = try { std.sys.Fs.write(out, std.bytes.Bytes.into_vec(move data))?; true } catch { _ => false }
+    if !wrote {
+        return MutateResult { ok: false, message: "could not save plugin manifest".clone(), id: m.id }
+    }
+    MutateResult { ok: true, message: "installed ${m.name}".clone(), id: m.id }
+}
+
+pub fn remove(id: str) -> MutateResult needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if !valid_id(id.clone()) {
+        return MutateResult { ok: false, message: "invalid plugin id".clone(), id: motrix.core.util.owned(id) }
+    }
+    let path = manifest_path(id.clone())
+    let exists = std.sys.Fs.exists(path.clone()) ?? false
+    if !exists {
+        return MutateResult { ok: false, message: "plugin not found".clone(), id: motrix.core.util.owned(id) }
+    }
+    motrix.core.util.remove_file(path)
+    MutateResult { ok: true, message: "removed $id".clone(), id: motrix.core.util.owned(id) }
+}
+
+pub fn set_enabled(id: str, enabled: bool) -> MutateResult needs { std.sys.Fs, std.sys.Env } {
+    match find(id.clone()) {
+        .Some(m) => {
+            let updated = PluginManifest { enabled, ..m }
+            let out = manifest_path(id.clone())
+            let data = std.bytes.Bytes.new()
+            data.push_str(std.json.encode(updated.clone()))
+            let wrote = try { std.sys.Fs.write(out, std.bytes.Bytes.into_vec(move data))?; true } catch { _ => false }
+            if wrote {
+                MutateResult { ok: true, message: if enabled { "enabled $id".clone() } else { "disabled $id".clone() }, id: motrix.core.util.owned(id) }
+            } else {
+                MutateResult { ok: false, message: "could not update plugin".clone(), id: motrix.core.util.owned(id) }
+            }
+        }
+        .None => MutateResult { ok: false, message: "plugin not found".clone(), id: motrix.core.util.owned(id) },
+    }
+}
+
+fn sh_quote(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(39)
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 39 { b.push_str("'\\''") } else { b.push_byte(c) }
+        i += 1
+    }
+    b.push_byte(39)
+    b.to_str() ?? "''"
+}
+
+pub fn run_event(s: motrix.core.settings.Settings, event: str, task_id: str, task_name: str, info_hash: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if !s.plugins.enabled || !s.plugins.allowShell { return }
+    for m in list() {
+        if !m.enabled || m.command.trim().len() == 0 { continue }
+        let should = (event == "added" && m.onAdded) || (event == "completed" && m.onCompleted) || (event == "error" && m.onError)
+        if !should { continue }
+        let line = "MOTRIX_EVENT=${sh_quote(event.clone())} MOTRIX_TASK_ID=${sh_quote(task_id.clone())} MOTRIX_TASK_NAME=${sh_quote(task_name.clone())} MOTRIX_INFO_HASH=${sh_quote(info_hash.clone())} ${m.command}"
+        let c = std.sys.command("sh".clone())
+        std.sys.arg(mut c, "-c".clone())
+        std.sys.arg(mut c, line)
+        let _ = try { let _ = std.sys.Process.run(c)?; () } catch { _ => () }
+    }
+}
