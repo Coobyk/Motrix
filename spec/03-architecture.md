@@ -29,7 +29,7 @@ Key upstream design points that the port preserves:
    completed history is preserved.
 4. **One core for desktop and server.** The renderer and web UI are two
    frontends over the same command/query surface; the port has the same
-   split (native UI + web UI over `motrix-core`).
+   split (native BloodUI desktop app over `motrix-core`; headless API server).
 5. **Settings live in one schema** with defaults and bounds.
 
 ## Port architecture (Blood workspace `blood/`)
@@ -50,13 +50,14 @@ packages/
     validate.blood  URI / settings / path validation and error codes
     timeutil.blood  timestamps
   motrix-cli/       the `motrix` binary: CLI + `serve`
-  motrix-server/    HTTP API, JSON-RPC, embedded web UI
+  motrix-server/    HTTP API, JSON-RPC (headless server mode)
+  motrix-ui/        Native desktop UI built with BloodUI (bloodui.GPUI-style)
 ```
 
 ### Data flow
 
 ```
-CLI / Web UI / Native UI
+CLI / native BloodUI / HTTP API
         |  (direct calls or HTTP)
         v
    motrix-core.tasks  --->  motrix-core.aria2 (JSON-RPC over 127.0.0.1:16800)
@@ -74,7 +75,7 @@ CLI / Web UI / Native UI
 - **Task sync** polls aria2 (`tellActive`, `tellWaiting`, `tellStopped`) every
   second while any client is attached, merges the result into SQLite task
   rows, and computes derived fields (progress, speeds, ETA, status).
-- **Server mode** serves the web UI and the JSON API from one process; the
+- **Server mode** serves the JSON API from one process; the
   native UI runs the same core in-process and starts the engine on demand.
 - **Settings changes** that affect the engine (`rpcPort`, limits, ports,
   concurrency, allocation, trackers, proxy) are applied live through

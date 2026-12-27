@@ -80,7 +80,7 @@ Reference: `motrix-settings-en-light.webp`.
 
 ## U9 — Server mode
 
-1. `motrix serve` starts the web UI on `127.0.0.1:8080` plus the engine.
+1. `motrix serve` starts the HTTP API on `127.0.0.1:8080` plus the engine (no browser UI).
 2. Browse to the UI: the same Dashboard/Downloads/Settings screens operate
    through the HTTP API.
 3. `MOTRIX_HOME` is preserved across restarts; downloads continue.

@@ -9,13 +9,13 @@ and magnet links, built on the aria2 engine. Users want:
 2. Pause/resume, per-task inspection, queue control and bandwidth limits.
 3. BitTorrent support: metadata resolution, per-file selection, seeding.
 4. Preferences that persist across restarts, with download history.
-5. A headless/server mode (web UI on a NAS) with the same core.
+5. A headless/server mode (HTTP API on a NAS) with the same core.
 6. Scriptable control (CLI + JSON-RPC).
 
 ## Target users
 
 - Desktop users downloading large files (ISO images, media, archives).
-- Home-server / NAS users running the headless web UI.
+- Home-server / NAS users running the headless HTTP API.
 - Automation users calling the CLI or JSON-RPC API.
 
 ## Product model
@@ -34,10 +34,11 @@ and magnet links, built on the aria2 engine. Users want:
 1. All download-manager behaviour listed in [02-features.md](02-features.md).
 2. Same settings semantics and defaults as Motrix 2.7.2.
 3. Same download directory / session / restore semantics.
-4. A web UI that matches the Motrix layout and interactions on the three main
-   screens (Dashboard, Downloads, Settings) in light and dark themes.
-5. A browser UI (Motrix Server mode) with the same core screens; the native
-   desktop window is a documented gap.
+4. A native desktop UI built with BloodUI that matches the Motrix layout and
+   interactions on the main screens (Dashboard, Downloads, Trackers,
+   Notifications, Settings) in light and dark themes.
+5. A headless HTTP API (Motrix Server mode) with the same core; there is no
+   browser UI because the BloodUI app is the UI.
 6. Scriptable CLI and JSON-RPC API compatible with the documented surfaces.
 7. Honest parity report: anything not ported is listed as a gap.
 

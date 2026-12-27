@@ -1,0 +1,198 @@
+namespace motrix.ui
+
+fn sample_task(id: str, status: str) -> motrix.core.db.Task {
+    motrix.core.db.Task {
+        id: id.clone(),
+        gid: "gid-${id}".clone(),
+        name: "ubuntu.iso".clone(),
+        kind: "http".clone(),
+        status: status.clone(),
+        progress: 42.0,
+        totalBytes: 1048576,
+        downloadedBytes: 440000,
+        downloadSpeed: 120000,
+        uploadSpeed: 0,
+        etaSeconds: 30,
+        saveDir: "/tmp".clone(),
+        uris: ["https://example.com/ubuntu.iso".clone()],
+        options: motrix.core.db.TaskOptions {},
+        fileCount: 1,
+        connections: 1,
+        seeds: 0,
+        infoHash: .None,
+        errorMessage: .None,
+        errorCode: .None,
+        createdAt: 0,
+        updatedAt: 0,
+        finishedAt: .None,
+    }
+}
+
+fn sample_state() -> motrix.ui.state.UiState {
+    let settings = motrix.core.settings.Settings {}
+    settings.app.defaultSaveDir = "/tmp".clone()
+    motrix.ui.state.UiState {
+        settings: .Some(settings),
+        tasks: [sample_task("task-1".clone(), "downloading".clone()), sample_task("task-2".clone(), "completed".clone())],
+        stats: .Some(motrix.core.tasks.Stats {
+            active: 1, waiting: 0, stopped: 1, downloadSpeed: 120000, uploadSpeed: 0,
+            totalDownloaded: 1048576, totalUploaded: 0, downloading: 1, seeding: 0,
+            completed: 1, error: 0, paused: 0, queued: 0, taskCount: 2,
+        }),
+        engine_ready: true,
+        engine_version: "1.37.0".clone(),
+        trackers: ["udp://tracker.example:80/announce".clone()],
+        notifications: [motrix.core.db.Notification {
+            id: 1,
+            kind: "completed".clone(),
+            title: "Download complete: ubuntu.iso".clone(),
+            body: "Saved to /tmp".clone(),
+            taskId: .Some("task-1".clone()),
+            createdAt: 0,
+            read: false,
+        }],
+        unread: 1,
+    }
+}
+
+fn frame_text(frame: bloodui.PaintFrame) -> str {
+    let out = std.bytes.Bytes.new()
+    for command in frame.commands {
+        if command is .Text { content, .. } { out.push_str(content) }
+    }
+    out.to_str() ?? ""
+}
+
+fn hitboxes_has(frame: bloodui.PaintFrame, id: str) -> bool {
+    for hitbox in frame.hitboxes {
+        if hitbox.element_id is .Some(found) && found.value == id { return true }
+    }
+    false
+}
+
+test "dashboard view renders engine status task names and stats" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
+    let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
+    let state = sample_state()
+    let frame = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert hitboxes_has(frame, "nav:downloads")
+    assert hitboxes_has(frame, "act:pause:task-1")
+    let text = frame_text(frame)
+    assert text.contains("Dashboard")
+    assert text.contains("Ready")
+    assert text.contains("aria2 1.37.0")
+    assert text.contains("ubuntu.iso")
+}
+
+test "downloads notifications trackers and settings views render" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
+    let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
+    let state = sample_state()
+    state.view = .Downloads
+    let downloads = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert hitboxes_has(downloads, "filter:active")
+    assert hitboxes_has(downloads, "act:remove:task-1")
+    assert frame_text(downloads).contains("Downloads")
+    state.view = .Notifications
+    let notes = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert frame_text(notes).contains("Download complete")
+    state.view = .Trackers
+    let trackers = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert frame_text(trackers).contains("tracker.example")
+    state.view = .Settings
+    let settings = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    let settings_text = frame_text(settings)
+    assert settings_text.contains("Default save folder")
+    assert settings_text.contains("Seed ratio")
+}
+
+test "navigation filters and scroll update state" {
+    let state = sample_state()
+    assert motrix.ui.state.apply_click(mut state, "nav:downloads")
+    assert state.view == .Downloads
+    assert motrix.ui.state.apply_click(mut state, "nav:trackers")
+    assert state.view == .Trackers
+    assert motrix.ui.state.apply_click(mut state, "nav:notifications")
+    assert state.view == .Notifications
+    assert motrix.ui.state.apply_click(mut state, "nav:settings")
+    assert state.view == .Settings
+    assert motrix.ui.state.apply_click(mut state, "filter:completed")
+    assert state.filter == "completed"
+    motrix.ui.state.apply_scroll(mut state, 120.0)
+    assert state.scroll == 120.0
+    motrix.ui.state.apply_scroll(mut state, -500.0)
+    assert state.scroll == 0.0
+}
+
+test "add dialog captures typed url and submits" {
+    let state = sample_state()
+    assert motrix.ui.state.apply_click(mut state, "open-add")
+    assert state.add_open
+    assert state.add_dir.len() > 0
+    for ch in ["h", "t", "t", "p", "s"] {
+        assert motrix.ui.state.apply_key(mut state, ch.clone(), .Some(ch.clone()))
+    }
+    assert state.add_url == "https"
+    assert motrix.ui.state.apply_key(mut state, "backspace".clone(), .None)
+    assert state.add_url == "http"
+    assert motrix.ui.state.apply_key(mut state, "enter".clone(), .None)
+    assert state.pending == .Some("add".clone())
+    assert motrix.ui.state.apply_click(mut state, "add-paused")
+    assert state.add_paused
+    assert motrix.ui.state.apply_click(mut state, "add-cancel")
+    assert !state.add_open
+}
+
+test "settings edit emits a set command" {
+    let state = sample_state()
+    assert motrix.ui.state.apply_click(mut state, "edit:engine.split")
+    assert state.edit_key == "engine.split"
+    assert state.edit_value == "16"
+    assert motrix.ui.state.apply_key(mut state, "backspace".clone(), .None)
+    assert state.edit_value == "1"
+    assert motrix.ui.state.apply_key(mut state, "8".clone(), .Some("8".clone()))
+    assert state.edit_value == "18"
+    assert motrix.ui.state.apply_key(mut state, "enter".clone(), .None)
+    assert state.pending == .Some("set:engine.split=18".clone())
+    assert state.edit_key == ""
+}
+
+test "tracker dialog captures and submits a tracker url" {
+    let state = sample_state()
+    assert motrix.ui.state.apply_click(mut state, "tracker-open")
+    assert motrix.ui.state.apply_click(mut state, "tracker-cancel")
+    assert motrix.ui.state.apply_click(mut state, "tracker-open")
+    for ch in ["u", "d", "p"] {
+        assert motrix.ui.state.apply_key(mut state, ch.clone(), .Some(ch.clone()))
+    }
+    assert motrix.ui.state.apply_key(mut state, "enter".clone(), .None)
+    assert state.pending == .Some("tracker-add:udp".clone())
+    assert !state.tracker_editing
+}
+
+test "registered click handlers route through the app global" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
+    let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
+    let state = sample_state()
+    cx.app.set_global(state.clone())?
+    cx.update_window(id) { window => register_handlers(mut window, state.clone()) }?
+    let frame = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    let center = bloodui.point(bloodui.px(0.0), bloodui.px(0.0))
+    for hitbox in frame.hitboxes {
+        if hitbox.element_id is .Some(found) && found.value == "nav:downloads" {
+            let p = hitbox.bounds.origin()
+            let s = hitbox.bounds.size()
+            center = bloodui.point(bloodui.px(p.x.value + s.width.value / 2.0), bloodui.px(p.y.value + s.height.value / 2.0))
+        }
+    }
+    let (_, up) = cx.simulate_click(id, center)?
+    assert up.handled
+    let updated = cx.app.get_global<motrix.ui.state.UiState>()?
+    assert updated.view == .Downloads
+}

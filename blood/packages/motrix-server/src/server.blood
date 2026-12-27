@@ -46,7 +46,7 @@ pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process
         let id_param = req.param(0) ?? ""
         match route {
             0 => {
-                http.Response.text(200, motrix.server.webui.page()).with_content_type("text/html; charset=utf-8")
+                json_response(200, "{\"ok\":true,\"message\":\"Motrix desktop UI is the native BloodUI app (motrix-ui); this server exposes the HTTP API.\"}")
             }
             23 => http.Response.empty(204),
             1 => {

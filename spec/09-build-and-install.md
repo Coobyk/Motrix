@@ -14,7 +14,7 @@ pnpm build:server     # headless server bundle
 pnpm start:server     # node dist/server/index.mjs
 ```
 
-The headless server listens on port 8080 (web UI) and 16801 (MDXP) by
+The headless server listens on port 8080 (HTTP API) and 16801 (MDXP) by
 default; the aria2 RPC port is 16800 internal. Data lives in `/data` in the
 container image, downloads in `/downloads`.
 
@@ -33,8 +33,10 @@ blood pkg lock
 blood check
 blood test
 blood build motrix.cli.main -o ./build/motrix
+blood build motrix.ui.main -o ./build/motrix-ui
 ./build/motrix version
-./build/motrix serve --bind 127.0.0.1:8080   # web UI + API + engine
+./build/motrix-ui                             # native BloodUI desktop app
+./build/motrix serve --bind 127.0.0.1:8080   # HTTP API + engine (no browser UI)
 ./build/motrix add https://example.com/file.iso
 ./build/motrix list
 ```
@@ -53,4 +55,4 @@ Clean-install verification (see `PARITY.md`):
    confirm the file downloads and appears in `/api/tasks`.
 
 No installer artefacts (deb/rpm/dmg/AppImage) are produced by this port; the
-build output is the single `motrix` binary.
+build output is `motrix` (CLI) and `motrix-ui` (native desktop app, BloodUI).

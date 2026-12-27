@@ -25,7 +25,7 @@
   requires a non-empty `web.token`; otherwise startup refuses with a warning.
 - `POST /api/tasks` never accepts local `file://` URIs. Torrent uploads are
   size-limited (16 MiB).
-- HTML escaping in the web UI for every task name/URI; no `innerHTML` with
+- JSON escaping in API responses and HTML escaping in any rendered text; no `innerHTML` with
   untrusted data.
 - No secrets (tokens, rpcSecret) are written to logs; settings API masks
   `rpcSecret` and `web.token`.

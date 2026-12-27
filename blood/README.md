@@ -1,8 +1,8 @@
 # motrix — Blood workspace
 
 The Blood implementation of Motrix: a stand-alone workspace that supervises
-`aria2c`, manages download tasks in SQLite, and exposes a CLI, an HTTP API and
-an embedded web UI.
+`aria2c`, manages download tasks in SQLite, and ships a CLI, an HTTP API and a
+native desktop UI built with [BloodUI](https://github.com/Mail-0/BloodUI).
 
 ## Build and test
 
@@ -11,9 +11,11 @@ blood pkg lock
 ./scripts/check.sh          # fetch + check + test + build
 # or individually:
 blood check
-blood test                  # 13 tests
+blood test                  # 20 tests (core + headless BloodUI)
 blood build motrix.cli.main -o ./build/motrix
+blood build motrix.ui.main -o ./build/motrix-ui
 ./build/motrix version
+./build/motrix-ui            # native desktop app
 ```
 
 Requirements: Blood 0.0.24 (pinned in `workspace.blood`), Clang 16+ / lld, and
@@ -35,7 +37,11 @@ Requirements: Blood 0.0.24 (pinned in `workspace.blood`), Clang 16+ / lld, and
   - `tests.blood` — unit tests
 - `packages/motrix-server/src/`
   - `server.blood` — `http.App` layer: REST API, JSON-RPC, auth
-  - `webui.blood` — embedded single-page web UI (HTML/CSS/JS)
+- `packages/motrix-ui/` — the native BloodUI desktop app
+  - `src/main.blood` — window loop, data refresh, pending command runner
+  - `src/state.blood` — UI state, click/key handling, scroll
+  - `src/view.blood` — Dashboard, Downloads, Trackers, Notifications, Settings
+  - `ui_tests.blood` — headless BloodUI render/interaction tests
 - `packages/motrix-cli/src/main.blood` — the `motrix` binary
 - `scripts/check.sh` — CI-style gate
 
@@ -65,8 +71,9 @@ motrix serve [--bind HOST:PORT] [--port N]
 motrix status | version
 ```
 
-`serve` listens on `web.bind` (default `127.0.0.1:8080`), exposes `GET /` (web
-UI) and the `/api/*` + `/rpc` endpoints. A non-loopback bind requires
+`serve` listens on `web.bind` (default `127.0.0.1:8080`), exposes the `/api/*`
++ `/rpc` endpoints, and answers `GET /` with a JSON info message (the UI is the
+native BloodUI app, not a web page). A non-loopback bind requires
 `web.token` (or `MOTRIX_WEB_TOKEN`) and answers `401` without a matching
 `Authorization: Bearer` header.
 
@@ -97,8 +104,9 @@ See `../spec/05-interfaces.md` for payloads and error codes.
 ## Verification
 
 - `blood check` — ok
-- `blood test` — 13/13
+- `blood test` — 20/20 (core + headless BloodUI views)
 - `blood build motrix.cli.main` — `motrix 0.1.0 (Blood rewrite)`
+- `blood build motrix.ui.main` — `motrix-ui`
 - Sandbox E2E: 2 MiB HTTP download completes with matching SHA-256; API
   `/api/health` + `/api/tasks` return JSON; token auth 401/200.
 

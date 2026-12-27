@@ -33,7 +33,7 @@ engine (spawned and driven over JSON-RPC, exactly as upstream does).
   (`motrix.db`, WAL), aria2 session file; restart continues downloads.
 - **Settings** — the full core setting set (General, Downloads, BitTorrent,
   Network/Advanced) with validation, masking of secrets and a
-  `restartRequired` flag; editable from CLI, web UI and API.
+  `restartRequired` flag; editable from CLI, native UI and API.
 - **Tracker list** — sync from the upstream tracker sources
   (`ngosang/trackerslist`, `XIU2/TrackersListCollection`), add/remove, applied
   to aria2.
@@ -42,10 +42,13 @@ engine (spawned and driven over JSON-RPC, exactly as upstream does).
 - **CLI** (`motrix`) — `add`, `list`, `show`, `pause`, `resume`, `remove`,
   `retry`, `pause-all`, `resume-all`, `clear`, `watch`, `settings`,
   `engine`, `trackers`, `serve`, `status`, `version`.
-- **Headless server + web UI** (`motrix serve`) — embedded single-page UI with
-  Dashboard, Downloads, Trackers, Settings and Notifications; light/dark
-  themes; add-download dialog; bulk actions; search/filter; responsive layout.
-  Matches the Motrix Server mode of upstream.
+- **Native desktop UI** (`motrix-ui`, [BloodUI](https://github.com/Mail-0/BloodUI))
+  — a native GPUI-style window with Dashboard, Downloads, Trackers,
+  Notifications and Settings views; add-download dialog; task actions
+  (pause/resume/retry/remove); tracker add/remove/sync; settings editing;
+  engine status; light/dark themes; sidebar navigation; scrollable task list.
+- **Headless server** (`motrix serve`) — the same core over HTTP API + JSON-RPC
+  for server/NAS use (no browser UI).
 - **HTTP API** — `/api/health`, `/api/stats`, `/api/tasks` (list/create/detail/
   pause/resume/remove/retry, bulk), `/api/settings`, `/api/engine`,
   `/api/trackers`, `/api/notifications`, `/api/events` (snapshot).
@@ -59,16 +62,18 @@ engine (spawned and driven over JSON-RPC, exactly as upstream does).
   non-loopback binds refuse to start without one. aria2 RPC binds loopback and
   always uses a generated secret.
 - **Security / safety** — URL scheme allow-list (no `file://`), bounded input
-  sizes, HTML escaping in the web UI.
+  sizes, JSON escaping in API responses, generated aria2 RPC secret.
 
 ## What is not implemented (gaps)
 
 These upstream features are **not** ported (see [PARITY.md](PARITY.md) for the
 full table):
 
-- **Native desktop window** (Electron → `pkg/ui`): the port ships the headless
-  web UI instead; there is no native window, tray, menus, startup registration
-  or `motrix://`/`magnet:` OS handlers.
+- **Browser web UI** — intentionally not ported; the native BloodUI desktop
+  app is the UI.
+- **OS desktop integration** — no tray icon, native menus, startup
+  registration or `motrix://`/`magnet:` OS handlers (the BloodUI app is a plain
+  window).
 - **Plugin system** — QuickJS sandbox, permissions, plugin SDK, built-in
   plugins, marketplace, plugin settings/logs.
 - **Browser extension bridge** — native messaging, pairing, remote extension
@@ -95,9 +100,11 @@ Requirements: Blood 0.0.24 (pinned), Clang 16+ (with lld), and **aria2c** on
 cd blood
 blood pkg lock            # once; packages are pinned in package.lock
 blood check
-blood test                # 13 tests
+blood test                # 20 tests (core + headless BloodUI)
 blood build motrix.cli.main -o ./build/motrix
+blood build motrix.ui.main -o ./build/motrix-ui
 ./build/motrix version
+./build/motrix-ui         # native desktop app (needs a display)
 ```
 
 Or run the whole gate (fetch + check + test + build):
@@ -118,7 +125,8 @@ to `app.defaultSaveDir` (default `~/Downloads`).
 ./build/motrix watch
 ./build/motrix show <id>
 ./build/motrix pause <id> && ./build/motrix resume <id>
-./build/motrix serve --bind 127.0.0.1:8080   # web UI + API
+./build/motrix serve --bind 127.0.0.1:8080   # HTTP API + engine
+./build/motrix-ui                            # native BloodUI desktop app
 ```
 
 ## CLI summary
@@ -146,7 +154,8 @@ motrix status | version
 `DELETE /api/tasks/completed`, `GET|PATCH /api/settings`, `GET /api/engine`,
 `POST /api/engine/restart`, `GET|POST /api/trackers`,
 `GET /api/notifications`, `POST /api/notifications/read`,
-`GET /api/events`, `POST /rpc`, `GET /` (web UI).
+`GET /api/events`, `POST /rpc`. `GET /` returns a JSON info message because
+the UI is the native BloodUI app.
 
 Errors are `{"error":{"code":"...","message":"..."}}` with the codes and
 statuses listed in [spec/04-data-and-formats.md](spec/04-data-and-formats.md).
@@ -157,7 +166,8 @@ statuses listed in [spec/04-data-and-formats.md](spec/04-data-and-formats.md).
 blood/
   workspace.blood, package.lock
   packages/motrix-core/     settings, paths, db, aria2, tasks, trackers, util + tests
-  packages/motrix-server/   HTTP API, JSON-RPC, embedded web UI
+  packages/motrix-server/   HTTP API, JSON-RPC
+  packages/motrix-ui/       native BloodUI desktop app (`motrix-ui`)
   packages/motrix-cli/      the `motrix` binary
   scripts/check.sh
 spec/                       port specification package
@@ -172,8 +182,9 @@ Clang 21):
 
 - `blood pkg fetch` — 8 verified dependencies
 - `blood check` — ok
-- `blood test` — 13/13 passing
-- `blood build motrix.cli.main` — builds the 8 MB `motrix` binary
+- `blood test` — 20/20 passing (13 core + 7 headless BloodUI tests)
+- `blood build motrix.cli.main` — builds the `motrix` binary
+- `blood build motrix.ui.main` — builds the `motrix-ui` desktop binary
 - Real E2E: local fixture server → `motrix add` → download completes
   (2097152 bytes) with matching SHA-256; `motrix serve` + `/api/health` +
   `/api/tasks` return JSON.

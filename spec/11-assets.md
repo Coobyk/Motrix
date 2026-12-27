@@ -23,7 +23,7 @@
    from the MIT-licensed upstream repo for reference only. They are not
    shipped in the binary.
 3. **Fonts**: use system font stack (`system-ui`, `-apple-system`, `Segoe UI`,
-   `Roboto`, `sans-serif`) as in the web UI reference.
+   `Roboto`, `sans-serif`) as in the BloodUI screens.
 4. **aria2**: external dependency (GPLv2+); the port spawns the user's
    `aria2c` and does not embed it. Documented in the README.
 5. **Empty-state artwork**: the upstream pixel-grid illustration is

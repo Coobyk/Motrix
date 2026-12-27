@@ -6,9 +6,9 @@
 - Port: the standalone Blood workspace in [`blood/`](blood/README.md).
 - Spec: [`spec/`](spec/README.md).
 - Verified: fresh Heaven sandbox (Ubuntu, `aria2c 1.37.0`, Blood 0.0.24,
-  Clang 21): `blood pkg fetch`, `blood check`, `blood test` (13/13), `blood
-  build`, plus a real 2 MiB HTTP download with matching SHA-256 and the HTTP
-  API responding.
+  Clang 21): `blood pkg fetch`, `blood check`, `blood test` (20/20, including
+  7 headless BloodUI tests), `blood build` for `motrix` and `motrix-ui`, plus a
+  real 2 MiB HTTP download with matching SHA-256 and the HTTP API responding.
 
 Legend: **Port** — implemented and covered by tests / E2E · **Difference** —
 intentional or behaviourally equivalent variation · **Gap** — not ported.
@@ -32,18 +32,18 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | Per-task limits | `create-task-handler.ts` | `tasks.blood` options | Port | code path |
 | BitTorrent seeding / DHT / peer limits | `settings/*` | `aria2.blood` args | Port | engine args |
 | Tracker list management | `tracker/*` | `motrix-core/src/trackers.blood` | Port (sync + add/remove) | unit tests; API route |
-| Dashboard stats | `stats/*` | `tasks.blood` `Stats`, web UI Dashboard | Port | `/api/stats` E2E |
-| Notifications (in-app) | `notifications/*` | `db.blood` notifications, web UI | Port (in-app only) | DB tests |
+| Dashboard stats | `stats/*` | `tasks.blood` `Stats`, BloodUI Dashboard view | Port | `/api/stats` E2E; UI render test |
+| Notifications (in-app) | `notifications/*` | `db.blood` notifications, BloodUI Notifications view | Port (in-app only) | DB tests; UI render test |
 | CLI | `@motrix/cli` (separate repo) | `motrix-cli/src/main.blood` | Port (subset) | CLI commands E2E |
 | HTTP API | `src/server/http/*`, `routes/*` | `motrix-server/src/server.blood` | Port | curl E2E |
 | JSON-RPC (MDXP subset) | `@motrix/mdxp`, `src/server/index.ts` | `server.blood` `/rpc` | Difference (subset) | `query:getStats` E2E |
 | Event stream | `/rpc/events` WS | `/api/events` snapshot | Difference | returns current snapshot; UI polls 1 Hz |
-| Web UI | `src/renderer` (React) | `motrix-server/src/webui.blood` | Port (subset) | served at `/`; screens in spec |
+| Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 7 headless BloodUI tests; screens in spec |
 | Engine restart | `engine-supervisor.ts` | `aria2.blood` `stop_engine`/`ensure_engine` | Port | `POST /api/engine/restart` |
 | Web auth token | `operator-auth.ts` | `server.blood` + `serve_run` | Port (simple bearer) | 401/200 E2E |
 | Session restore on start | `session-manager.ts` | `aria2.session` + `sync_tasks` | Partial | aria2 session load; DB re-bind on poll |
 | App icon / default handler / tray / startup | Electron main | — | Gap | desktop-shell features |
-| Native desktop window (`pkg/ui`) | Electron renderer | — | Gap | web UI replaces it |
+| Browser web UI | `src/renderer` (React) | — | Gap (intentional) | native BloodUI app replaces it |
 | Plugin sandbox + marketplace | `core/plugin/*` | — | Gap | documented in README |
 | Browser extension bridge / pairing | `core/bridge/*` | — | Gap | |
 | UPnP / NAT-PMP | `core/nat/*` | — | Gap | |
@@ -65,10 +65,14 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
    persistence fork and legacy checkpoint features are not used.
 2. **Transport.** The app talks to aria2 over HTTP JSON-RPC (loopback) rather
    than WebSocket; all needed methods are available.
-3. **Web UI** is one embedded HTML/CSS/JS page (no build step, no external
-   CDN) with Dashboard / Downloads / Trackers / Settings / Notifications,
-   add-download dialog, light/dark themes. It aims for layout and interaction
-   parity with the Motrix Server screens rather than pixel parity.
+3. **UI** is a native BloodUI (`bloodui` GPUI-style) window with Dashboard /
+   Downloads / Trackers / Notifications / Settings, add-download dialog,
+   light/dark themes, task actions and scrollable lists. It aims for layout
+   and interaction parity with the Motrix screens rather than pixel parity.
+   There is no browser web UI. The window loop is a manual `NativeWindow`
+   `poll_events` + `Window.render` + `compile_frame` + `present` loop; a real
+   window requires a Blood `ui` build with Wayland/XCB/xkbcommon headers
+   (headless rendering is tested in every sandbox).
 4. **MDXP** is a JSON-RPC subset over `POST /rpc` using the upstream
    `query:*` / `command:*` channel names. The separate `@motrix/mdxp` package
    and pairing protocol are not present in the upstream source tree.
@@ -79,14 +83,14 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
    table re-binds by GID during sync. Tasks queued/paused in DB but absent from
    aria2 are left as-is (no automatic re-add yet).
 7. **`/api/events`** returns a JSON snapshot instead of a long-lived SSE
-   stream; the web UI polls `tasks`/`stats` once per second.
+   stream; the native UI polls `tasks`/`stats`/notifications every 400 ms.
 
 ## Unported (must be accepted or scheduled)
 
 The gap rows above: plugin system, browser-extension bridge, NAT/UPnP, GeoIP,
 media/ffmpeg/yt-dlp pipeline, legacy migration, torrent creator, auto-update,
 OS packaging/tray/startup, remote pairing, dashboard layout, full localisation,
-native desktop window.
+browser web UI.
 
 ## Legacy scan
 

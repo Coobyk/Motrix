@@ -33,11 +33,11 @@ motrix version | --version
 - If a server is running, CLI commands still work against the same state
   (engine is shared via RPC).
 
-## HTTP API (headless server / web UI)
+## HTTP API (headless server)
 
 Base URL default `http://127.0.0.1:8080`. JSON bodies, `Content-Type:
 application/json`. If `web.token` is set, requests to `/api/*` need
-`Authorization: Bearer <token>` (the web UI adds it from its own session;
+`Authorization: Bearer <token>` (a client adds it from its own session;
 `GET /` and static assets stay public).
 
 | Method | Path | Body / query | Response |
@@ -64,7 +64,7 @@ application/json`. If `web.token` is set, requests to `/api/*` need
 | POST | `/api/notifications/read` | `{"id":1}` or `{"all":true}` | `{"unread":N}` |
 | GET | `/api/events` | SSE stream | `event: tasks` / `event: stats` every 1 s while connected |
 | POST | `/rpc` | JSON-RPC 2.0 request | JSON-RPC response |
-| GET | `/` and `/assets/*` | — | Web UI (HTML/CSS/JS) |
+| GET | `/` | — | JSON info message pointing at the BloodUI desktop app |
 
 ### Task JSON
 
@@ -118,38 +118,55 @@ application/json`. If `web.token` is set, requests to `/api/*` need
 Errors follow JSON-RPC: `{"error":{"code":-32601,"message":"Method not found"}}`;
 application errors map to `-32000` + `data.code`/`data.message`.
 
-## Web UI
+## Native desktop UI (`motrix-ui`, BloodUI)
 
-Screens (routes in the single-page app, hash routes):
+The desktop app is a BloodUI (`bloodui` GPUI-style) native window. It runs the
+same `motrix-core` and polls the engine/task/notification data every 400 ms.
 
-- `#/dashboard` — stat cards: Engine (status + aria2 version), Speed limit,
-  Upload, Download, Active tasks (downloading/waiting/seeding counts),
-  Transfer (today's total), and recent activity.
-- `#/downloads` — title `Downloads` with status dropdown (All, Active,
-  Completed, Error), search field, add button, task rows with name, size,
-  progress bar, remaining, status, actions (pause/resume/remove/retry/open
-  detail), bulk selection toolbar, empty state.
-- `#/trackers` — tracker list with add/remove and a "Sync list" button that
-  fetches the default tracker list.
-- `#/settings` — sections General, Appearance, Downloads, BitTorrent,
-  Network, Advanced with the keys from 04-data-and-formats; save/reset.
-- `#/notifications` — list of in-app notifications with mark-all-read.
-- Add-task dialog (global `+`): textarea for URLs (one per line), torrent
-  file picker (in the desktop native UI), save directory, pause-on-add,
-  advanced options (referer, user-agent, headers).
-- Task detail drawer: files, URIs, peers/connections, speed, error.
-- Light and dark themes; sidebar with Dashboard, Downloads, Trackers,
-  Notifications, Settings; bottom status bar with aggregate speeds and
-  engine status; responsive down to ~640 px.
+Views (enum `motrix.ui.state.View`):
+
+- **Dashboard** (`nav:dashboard`) — cards for Engine (status + aria2 version),
+  Download limit, Upload limit, Active tasks, current Download/Upload speed,
+  Transfer total, History counts, and the five most recent tasks.
+- **Downloads** (`nav:downloads`) — filter tabs All / Active / Completed /
+  Error, Pause all, Resume all, Clear completed, and task rows with name,
+  progress bar, size, speed, ETA, status pill, and Pause/Resume/Retry/Remove
+  actions. Scrolling advances through the list.
+- **Trackers** (`nav:trackers`) — tracker count, Add tracker (inline input),
+  Sync list (downloads the default list), and a Remove button per tracker.
+- **Notifications** (`nav:notifications`) — recent completion/error records
+  with an unread badge in the sidebar and Mark all read.
+- **Settings** (`nav:settings`) — click a value to edit it; Enter saves (via
+  `settings.set_key` + `apply_global_options`), Esc cancels. Covers General,
+  Downloads, BitTorrent and Network keys.
+- **Add-task dialog** (`+ New Download`, `open-add`) — URL/magnet input,
+  save folder (default save dir), Add paused toggle, Cancel / Download.
+- Sidebar: Motrix title, navigation with unread badge, engine status line,
+  light/dark theme toggle. Theme choice is persisted in `app.theme`.
+
+Element ids (stable for tests and click routing): `nav:*`, `open-add`,
+`add-cancel`, `add-submit`, `add-paused`, `filter:*`, `edit:<space>.<key>`,
+`act:<verb>:<task id>`, `act:tracker-remove:<url>`, `tracker-open`,
+`tracker-submit`, `tracker-cancel`, `act:trackers-update`,
+`act:notifications-read`, `act:engine-restart`, `theme-toggle`.
+
+Keyboard: Esc closes the dialog/edit, Enter submits the active input, typing
+edits the active field, Backspace deletes.
+
+The UI is tested headlessly with `bloodui.TestAppContext` (render all views,
+assert text/hitboxes, simulate navigation clicks). A real window requires a
+Blood `ui` build with Wayland/XCB/xkbcommon headers; the prebuilt toolchain
+used in CI sandboxes is built without them, so window opening is verified on a
+machine with those headers.
 
 Screenshots for comparison live in `spec/assets/screenshots/` (upstream
 Motrix light and dark: dashboard, downloads, settings).
 
-## Native UI (`pkg/ui`) — not ported
+## Browser UI — not ported
 
-A native desktop window is a documented gap. The web UI (`motrix serve`)
-provides Dashboard, Downloads, Trackers, Settings and Notifications over the
-same `motrix-core`.
+The upstream React renderer and the embedded web page are intentionally not
+ported: the BloodUI desktop app replaces them. `motrix serve` exposes only
+the HTTP API and JSON-RPC endpoint (`GET /` returns a JSON info message).
 
 ## Exit statuses and signals
 

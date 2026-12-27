@@ -45,11 +45,11 @@ server on `127.0.0.1` so no external network is required.
 | C5 | RPC | F36 | `POST /rpc` listTasks/createTask/unknown method (-32601). |
 | C6 | Events | F37 | SSE `/api/events` yields `tasks` events with the current task list. |
 | C7 | Auth | F40 | With token set, missing/wrong Bearer → 401; correct → 200. |
-| C8 | Web UI assets | F38 | `GET /` returns HTML with the app shell; JS/CSS load; no external CDN requests. |
+| C8 | Native UI views | F38 | Headless BloodUI render test: all five views render expected text and hitboxes; click handlers route through the app global. |
 
-## D. UI parity (web)
+## D. UI parity (BloodUI native)
 
-Run the web UI in a browser (Playwright/Chromium in a Heaven sandbox) against
+Run the BloodUI views headlessly (`blood test`, `motrix.ui` tests) against
 the seeded fixture state and compare with `spec/assets/screenshots/`:
 
 | # | Screen | Checks |
