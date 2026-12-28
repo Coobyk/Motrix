@@ -86,7 +86,8 @@ Recently closed gaps (implemented in the Blood port, see `PARITY.md`):
   operator pairing (`/api/pair/*`).
 - NAT-PMP packet codec and `natpmpc`/`upnpc` status; GeoIP MMDB reader,
   database download and lookup.
-- Media pipeline: yt-dlp/ffmpeg detection, URL resolution and downloads.
+- Media pipeline: yt-dlp/ffmpeg detection, URL resolution and downloads; HLS
+  (`m3u8`) and DASH (`mpd`) segment muxing into a single file.
 - Legacy v1 import from an aria2 `download.session` profile.
 - Torrent creator (bencode + SHA-1 for files and directories).
 - Update manifest check + checksum-verified download; tar.gz/.deb packaging

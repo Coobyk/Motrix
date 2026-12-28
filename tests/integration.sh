@@ -390,6 +390,52 @@ done
 [ "$st3" = "error:5" ] || { echo "lowest-speed-limit failed: $st3"; exit 1; }
 echo "  ok"
 
+echo "[13] HLS and DASH muxing"
+mkdir -p "$TMP/www/hls" "$TMP/www/dash"
+printf 'AAAs0' > "$TMP/www/hls/s0.ts"
+printf 'BBBs1' > "$TMP/www/hls/s1.ts"
+printf 'CCCs2' > "$TMP/www/hls/s2.ts"
+cat > "$TMP/www/hls/media.m3u8" <<'M3U'
+#EXTM3U
+#EXT-X-TARGETDURATION:4
+#EXTINF:4.0,
+s0.ts
+#EXTINF:4.0,
+s1.ts
+#EXTINF:4.0,
+s2.ts
+#EXT-X-ENDLIST
+M3U
+cat > "$TMP/www/hls/master.m3u8" <<'M3U'
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=128000
+media.m3u8
+M3U
+"$DIST/motrix" media mux "http://127.0.0.1:18290/hls/master.m3u8" --output "$TMP/hls-out.bin" >/dev/null
+[ "$(cat "$TMP/hls-out.bin")" = "AAAs0BBBs1CCCs2" ] || { echo "hls output mismatch"; exit 1; }
+printf 'INIT' > "$TMP/www/dash/init.mp4"
+printf 'D0' > "$TMP/www/dash/d0.m4s"
+printf 'D1' > "$TMP/www/dash/d1.m4s"
+cat > "$TMP/www/dash/manifest.mpd" <<'MPD'
+<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT12S">
+  <Period>
+    <AdaptationSet mimeType="video/mp4">
+      <Representation id="1" bandwidth="100000">
+        <SegmentList>
+          <Initialization sourceURL="init.mp4"/>
+          <SegmentURL media="d0.m4s"/>
+          <SegmentURL media="d1.m4s"/>
+        </SegmentList>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>
+MPD
+"$DIST/motrix" media mux "http://127.0.0.1:18290/dash/manifest.mpd" --output "$TMP/dash-out.bin" >/dev/null
+[ "$(cat "$TMP/dash-out.bin")" = "INITD0D1" ] || { echo "dash output mismatch"; exit 1; }
+echo "  ok"
+
 echo "[6] HTTP API"
 "$DIST/motrix" serve --port "$API_PORT" >"$TMP/serve.log" 2>&1 &
 API_PID=$!

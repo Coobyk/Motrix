@@ -123,3 +123,4 @@ this rewrite.
 | 10 | Metalink via JSON-RPC `aria2.addMetalink` and `metalink:` URI (SHA-256 match) |
 | 11 | Plugin hook env, permissions gate, log capture and `plugins test` |
 | 12 | aria2 `--daemon` RPC server and `--lowest-speed-limit` failure (error 5) |
+| 13 | HLS (master + media playlist) and DASH SegmentList muxing output match |

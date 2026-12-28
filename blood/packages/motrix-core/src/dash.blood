@@ -1,0 +1,131 @@
+namespace motrix.core.dash
+
+pub struct DashPlan {
+    pub ok: bool,
+    pub base: str,
+    pub init: str,
+    pub segments: Vec<str>,
+    pub error: str,
+}
+
+fn attr(tag: str, name: str) -> str {
+    let needle = "${name}=\""
+    match motrix.core.util.find_index(tag.clone(), needle) {
+        .Some(i) => {
+            let start = i + needle.len()
+            let rest = tag[start..tag.len()]
+            match motrix.core.util.find_index(rest.clone(), "\"") {
+                .Some(e) => motrix.core.util.owned(rest[0..e]),
+                .None => "".clone(),
+            }
+        }
+        .None => "".clone(),
+    }
+}
+
+fn iso_secs(s: str) -> u64 {
+    if s.starts_with("PT") && s.ends_with("S") {
+        let rest = s[2..s.len() - 1]
+        return motrix.core.util.parse_u64_opt(rest.trim()) ?? 0
+    }
+    0
+}
+
+fn tag_body(text: str, open: str, close: str) -> Option<(u64, u64)> {
+    let a = match motrix.core.util.find_index(text.clone(), open) { .Some(i) => i + open.len(), .None => return Option.None }
+    let b = match motrix.core.util.find_index(text[a..text.len()], close) { .Some(i) => a + i, .None => return Option.None }
+    Option.Some((a, b))
+}
+
+fn replace_number(template: str, n: u64) -> str {
+    let needle = "$$Number$$"
+    match motrix.core.util.find_index(template.clone(), needle) {
+        .Some(i) => {
+            let s = std.text.show(n)
+            "${motrix.core.util.owned(template[0..i])}${s}${motrix.core.util.owned(template[i + needle.len()..template.len()])}"
+        }
+        .None => motrix.core.util.owned(template),
+    }
+}
+
+pub fn parse_manifest(text: str, url: str) -> DashPlan {
+    let fail = DashPlan { ok: false, base: url.clone(), init: "".clone(), segments: Vec.new<str>(), error: "".clone() }
+    let base = match tag_body(text.clone(), "<BaseURL>", "</BaseURL>") {
+        .Some((a, b)) => motrix.core.hls.resolve(url.clone(), text[a..b].trim()),
+        .None => motrix.core.util.owned(url),
+    }
+    let init = "".clone()
+    let segments = Vec.new<str>()
+    // <SegmentList> with <Initialization> and <SegmentURL media=...>
+    let i: u64 = 0
+    while i < text.len() {
+        let open = match motrix.core.util.find_index(text[i..text.len()], "<Initialization ") { .Some(o) => i + o, .None => break }
+        let gt = match motrix.core.util.find_index(text[open..text.len()], ">") { .Some(o) => open + o, .None => break }
+        let src = attr(text[open..gt], "sourceURL".clone())
+        if src.len() > 0 { init = motrix.core.hls.resolve(base.clone(), src) }
+        break
+    }
+    let j: u64 = 0
+    while j < text.len() {
+        let open = match motrix.core.util.find_index(text[j..text.len()], "<SegmentURL ") { .Some(o) => j + o, .None => break }
+        let gt = match motrix.core.util.find_index(text[open..text.len()], ">") { .Some(o) => open + o, .None => break }
+        let media = attr(text[open..gt], "media".clone())
+        if media.len() > 0 { segments.push(motrix.core.hls.resolve(base.clone(), media)) }
+        j = gt + 1
+    }
+    if segments.len() == 0 {
+        // <SegmentTemplate media=... startNumber=... duration=... timescale=...>
+        let open = match motrix.core.util.find_index(text.clone(), "<SegmentTemplate ") { .Some(o) => o, .None => return fail }
+        let gt = match motrix.core.util.find_index(text[open..text.len()], ">") { .Some(o) => open + o, .None => return fail }
+        let tag = text[open..gt]
+        let media = attr(tag.clone(), "media".clone())
+        if media.len() == 0 { return fail }
+        let sattr = attr(tag.clone(), "initialization".clone())
+        if init.len() == 0 && sattr.len() > 0 { init = motrix.core.hls.resolve(base.clone(), sattr) }
+        let start = motrix.core.util.parse_u64_opt(attr(tag.clone(), "startNumber".clone())) ?? 1
+        let duration = motrix.core.util.parse_u64_opt(attr(tag.clone(), "duration".clone())) ?? 0
+        let timescale = motrix.core.util.parse_u64_opt(attr(tag.clone(), "timescale".clone())) ?? 1
+        let total = iso_secs(attr(text.clone(), "mediaPresentationDuration".clone()))
+        if duration == 0 || total == 0 || timescale == 0 { return fail }
+        let count = (total * timescale + duration - 1) / duration
+        let k: u64 = 0
+        while k < count {
+            let seg_url = motrix.core.hls.resolve(base.clone(), replace_number(media.clone(), start + k))
+            segments.push(seg_url)
+            k += 1
+        }
+    }
+    if segments.len() == 0 { return fail }
+    DashPlan { ok: true, base, init, segments, error: "".clone() }
+}
+
+pub fn mux(url: str, output: str) -> motrix.core.hls.MuxResult needs { http.Client, std.sys.Fs } {
+    let fail = motrix.core.hls.MuxResult { ok: false, output: motrix.core.util.owned(output), bytes: 0, segments: 0, error: "".clone() }
+    let text = match motrix.core.hls.fetch_text(url.clone()) {
+        .Some(t) => t,
+        .None => { fail.error = "could not fetch manifest".clone(); return fail }
+    }
+    let plan = parse_manifest(text, url)
+    if !plan.ok {
+        fail.error = "unsupported DASH manifest".clone()
+        return fail
+    }
+    let data = std.bytes.Bytes.new()
+    if plan.init.len() > 0 {
+        match motrix.core.hls.fetch_bytes(plan.init.clone()) {
+            .Some(b) => data.push_bytes(b.view_of()),
+            .None => { fail.error = "could not fetch init segment".clone(); return fail }
+        }
+    }
+    let n: u64 = 0
+    for seg in plan.segments {
+        match motrix.core.hls.fetch_bytes(seg.clone()) {
+            .Some(b) => { data.push_bytes(b.view_of()); n += 1 }
+            .None => { fail.error = "segment download failed".clone(); return fail }
+        }
+    }
+    let total = data.len()
+    let wrote = try { std.sys.Fs.write(output.clone(), std.bytes.Bytes.into_vec(move data))?; true } catch { _ => false }
+    if !wrote { fail.error = "could not write output".clone(); return fail }
+    motrix.core.hls.MuxResult { ok: true, output: motrix.core.util.owned(output), bytes: total, segments: n, error: "".clone() }
+}

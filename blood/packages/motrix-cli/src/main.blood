@@ -492,7 +492,7 @@ fn cmd_legacy(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { st
     }
 }
 
-fn cmd_media(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+fn cmd_media(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
     let pos = positional(args.clone())
     let sub = motrix.core.util.owned(pos.get_view(0) ?? "tools")
     if sub == "tools" {
@@ -512,8 +512,17 @@ fn cmd_media(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std
         if url.len() == 0 { return set_err("usage: motrix media download <url> [--dir DIR]") }
         let dir = arg_flag(args.clone(), "--dir".clone()) ?? ""
         if motrix.core.media.download(s, url, dir) { out("downloaded\n"); 0 } else { set_err("yt-dlp download failed") }
+    } else if sub == "mux" {
+        let url = motrix.core.util.owned(pos.get_view(1) ?? "")
+        if url.len() == 0 { return set_err("usage: motrix media mux <m3u8-or-mpd-url> [--output FILE]") }
+        let target = arg_flag(args.clone(), "--output".clone()) ?? "muxed.bin".clone()
+        let lower = std.text.lower(url.clone())
+        let r = if lower.contains(".mpd") { motrix.core.dash.mux(url, target) } else { motrix.core.hls.mux(url, target) }
+        if !r.ok { return set_err(r.error) }
+        out("muxed ${r.segments} segments -> ${r.output} (${r.bytes} bytes)\n")
+        0
     } else {
-        set_err("usage: motrix media [tools|resolve <url>|download <url>]")
+        set_err("usage: motrix media [tools|resolve <url>|download <url>|mux <url> [--output FILE]]")
     }
 }
 

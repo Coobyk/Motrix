@@ -97,7 +97,11 @@ upstream does), and BitTorrent uses
 - **GeoIP** — MaxMind MMDB reader, database download (`loyalsoldier`,
   `p3terx`, custom URL) and IP lookup (`motrix geoip`, `GET /api/geoip`).
 - **Media pipeline** — `yt-dlp`/`ffmpeg` detection, URL resolution and
-  downloads (`motrix media`, `POST /api/media/resolve`).
+  downloads (`motrix media`, `POST /api/media/resolve`), plus **HLS/DASH
+  muxing**: `motrix media mux <m3u8|mpd> --output FILE` (or
+  `POST /api/media/mux`) concatenates HLS segments (master playlist picks the
+  highest bandwidth variant, `EXT-X-MAP`) and DASH `SegmentList`/`SegmentTemplate`
+  segments into one output file. Encrypted HLS is refused.
 - **Legacy import** — imports a v1 Motrix aria2 `download.session` profile
   (`motrix legacy`, `POST /api/legacy/import`).
 - **Plugins** — declarative plugin manifests with `onAdded` / `onCompleted` /

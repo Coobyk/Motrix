@@ -50,6 +50,7 @@ pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process
         b.add(.Get, "/api/bridge/detected", 45)?
         b.add(.Post, "/api/bridge/detected/clear", 46)?
         b.add(.Post, "/api/bridge/poll", 47)?
+        b.add(.Post, "/api/media/mux", 48)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -298,6 +299,15 @@ pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process
             46 => {
                 motrix.core.bridge.clear()
                 json_response(200, "{\"ok\":true}")
+            }
+            48 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let url = motrix.core.util.val_str(doc.clone(), "url") ?? ""
+                let target = motrix.core.util.val_str(doc, "output") ?? "muxed.bin"
+                if url.len() == 0 { return error_json(400, "INVALID_REQUEST", "url is required") }
+                let lower = std.text.lower(url.clone())
+                let res = if lower.contains(".mpd") { motrix.core.dash.mux(url, target) } else { motrix.core.hls.mux(url, target) }
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(422, "MEDIA_MUX_FAILED", res.error) }
             }
             47 => {
                 sync_quiet(s)

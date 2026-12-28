@@ -45,7 +45,7 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | aria2 XML-RPC | `POST /rpc` | `aria2/src/xmlrpc.blood` | Port | integration group 9 |
 | aria2 Metalink | `aria2.addMetalink`, `metalink:` | `aria2/src/metalink.blood`, `motrix-core/src/metalink.blood` | Port (Metalink 4) | integration group 10 |
 | aria2 daemon / lowest-speed-limit / max-download-result | `--daemon`, `--lowest-speed-limit`, `--max-download-result` | `aria2/src/{cli,engine,manager}.blood` | Port | integration group 12 |
-| Integration suite | — | `tests/integration.sh` | Port | 12 groups passing in a Heaven sandbox |
+| Integration suite | — | `tests/integration.sh` | Port | 13 groups passing in a Heaven sandbox |
 | Event stream | `/rpc/events` WS | `/api/events` snapshot | Difference | returns current snapshot; UI polls 1 Hz |
 | Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 9 headless BloodUI tests (incl. detail panel, search, sort, plugins, tiles); screens in spec |
 | Engine restart | `engine-supervisor.ts` | `aria2.blood` `stop_engine`/`ensure_engine` | Port | `POST /api/engine/restart` |
@@ -57,7 +57,7 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | Browser extension bridge / pairing | `core/bridge/*` | `motrix-core/src/{bridge,pairing}.blood`, `/api/bridge/*` | Port (HTTP polling bridge, not WS/native messaging) | pair token, sniffed-link recording, poll snapshot |
 | UPnP / NAT-PMP | `core/nat/*` | `motrix-core/src/nat.blood` | Port (status + external `upnpc`/`natpmpc`, packet codec) | protocol encode/decode unit tests; CLI `nat status` |
 | GeoIP peer database | `core/geoip/*` | `motrix-core/src/geoip.blood` | Port (MMDB reader, download, lookup) | `/api/geoip`, CLI `geoip`, unit tests |
-| Media pipeline | `core/media/*` | `motrix-core/src/media.blood` | Port (yt-dlp detect/resolve/download) | CLI `media`, `/api/media` |
+| Media pipeline | `core/media/*` | `motrix-core/src/{media,hls,dash}.blood` | Port (yt-dlp detect/resolve/download + HLS/DASH mux) | CLI `media`, `/api/media`, integration group 13 |
 | Legacy v1 import | `core/legacy-import/*` | `motrix-core/src/legacy.blood` | Port (aria2 `download.session` profile) | CLI `legacy detect|import`, `/api/legacy` |
 | Torrent creator | `server/routes/torrent-creator.ts` | `motrix-core/src/torrent.blood` (btorrent) | Port (hybrid v1+v2, file/dir) | CLI `torrent-create`, `/api/torrents/create` |
 | App auto-update / OS packaging | `electron-builder`, `app-update-service` | `motrix-core/src/{update,hash}.blood`, `packaging/` | Port (manifest check/download + tar.gz/.deb script) | CLI `update`; packaging script |
