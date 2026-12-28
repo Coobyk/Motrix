@@ -1,0 +1,245 @@
+namespace aria2.xmlrpc
+
+fn replace_all(s: str, needle: str, repl: str) -> str {
+    let b = std.bytes.Bytes.new()
+    let n = needle.len()
+    if n == 0 { return aria2.util.owned(s) }
+    let i: u64 = 0
+    while i < s.len() {
+        if i + n <= s.len() && s[i..i + n] == needle {
+            b.push_str(repl)
+            i += n
+        } else {
+            b.push_byte(s.byte(i))
+            i += 1
+        }
+    }
+    b.to_str() ?? ""
+}
+
+fn unescape(s: str) -> str {
+    let t = replace_all(s, "&lt;", "<")
+    t = replace_all(t.clone(), "&gt;", ">")
+    t = replace_all(t.clone(), "&quot;", "\"")
+    t = replace_all(t.clone(), "&apos;", "'")
+    replace_all(t.clone(), "&amp;", "&")
+}
+
+fn escape(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 38 { b.push_str("&amp;") }
+        else if c == 60 { b.push_str("&lt;") }
+        else if c == 62 { b.push_str("&gt;") }
+        else if c == 34 { b.push_str("&quot;") }
+        else if c == 39 { b.push_str("&apos;") }
+        else { b.push_byte(c) }
+        i += 1
+    }
+    b.to_str() ?? ""
+}
+
+fn tag_span(s: str, open: str, close: str) -> Option<(u64, u64)> {
+    let a = match aria2.util.find_index(s.clone(), open) { .Some(i) => i + open.len(), .None => return Option.None }
+    let b = match aria2.util.find_index(s[a..s.len()], close) { .Some(i) => a + i, .None => return Option.None }
+    Option.Some((a, b))
+}
+
+fn matching_end(s: str, start: u64) -> u64 {
+    let depth: i64 = 0
+    let i = start
+    while i + 7 <= s.len() {
+        if i + 7 <= s.len() && s[i..i + 7] == "<value>" {
+            depth += 1
+            i += 7
+            continue
+        }
+        if i + 8 <= s.len() && s[i..i + 8] == "</value>" {
+            depth -= 1
+            if depth == 0 { return i }
+            i += 8
+            continue
+        }
+        i += 1
+    }
+    s.len()
+}
+
+fn parse_value(x: str) -> str {
+    if x.starts_with("<string>") {
+        match tag_span(x.clone(), "<string>", "</string>") {
+            .Some((a, b)) => return aria2.util.json_str(unescape(x[a..b])),
+            .None => return "\"\"".clone(),
+        }
+    }
+    if x.starts_with("<int>") || x.starts_with("<i4>") || x.starts_with("<i8>") {
+        let a = match aria2.util.find_index(x.clone(), ">") { .Some(i) => i + 1, .None => return "0".clone() }
+        let b = match aria2.util.find_index(x[a..x.len()], "<") { .Some(i) => a + i, .None => return "0".clone() }
+        let t = x[a..b].trim()
+        if aria2.util.parse_i64_opt(t) is .Some(_) { return aria2.util.owned(t) }
+        return "0".clone()
+    }
+    if x.starts_with("<double>") {
+        match tag_span(x.clone(), "<double>", "</double>") {
+            .Some((a, b)) => return aria2.util.owned(x[a..b].trim()),
+            .None => return "0.0".clone(),
+        }
+    }
+    if x.starts_with("<boolean>") {
+        match tag_span(x.clone(), "<boolean>", "</boolean>") {
+            .Some((a, b)) => {
+                if x[a..b].trim() == "1" { return "true".clone() }
+                return "false".clone()
+            }
+            .None => return "false".clone(),
+        }
+    }
+    if x.starts_with("<array>") {
+        let out = "["
+        match tag_span(x.clone(), "<data>", "</data>") {
+            .Some((a, b)) => {
+                let inner = x[a..b]
+                let i: u64 = 0
+                let first = true
+                while i < inner.len() {
+                    let open = match aria2.util.find_index(inner[i..inner.len()], "<value>") { .Some(o) => o, .None => break }
+                    let vs = i + open
+                    let ve = matching_end(inner, vs)
+                    if ve <= vs { break }
+                    let content = inner[vs + 7..ve].trim()
+                    if !first { out.push(", ") }
+                    first = false
+                    out.push(parse_value(aria2.util.owned(content)))
+                    i = ve + 8
+                }
+            }
+            .None => {}
+        }
+        out.push("]")
+        return out
+    }
+    if x.starts_with("<struct>") {
+        let out = "{"
+        match tag_span(x.clone(), "<struct>", "</struct>") {
+            .Some((a, b)) => {
+                let inner = x[a..b]
+                let i: u64 = 0
+                let first = true
+                while i < inner.len() {
+                    let m = match aria2.util.find_index(inner[i..inner.len()], "<member>") { .Some(o) => o, .None => break }
+                    let ms = i + m
+                    let me = match aria2.util.find_index(inner[ms..inner.len()], "</member>") { .Some(q) => ms + q, .None => break }
+                    let body = inner[ms + 8..me]
+                    let name_span = tag_span(body.clone(), "<name>", "</name>")
+                    let val_span = tag_span(body.clone(), "<value>", "</value>")
+                    if name_span is .Some(name_pair) && val_span is .Some(val_pair) {
+                        let name_s = unescape(body[name_pair.0..name_pair.1])
+                        let val_json = parse_value(aria2.util.owned(body[val_pair.0..val_pair.1].trim()))
+                        if !first { out.push(", ") }
+                        first = false
+                        out.push("${aria2.util.json_str(name_s)}: $val_json")
+                    }
+                    i = me + 9
+                }
+            }
+            .None => {}
+        }
+        out.push("}")
+        return out
+    }
+    "\"\"".clone()
+}
+
+pub fn value_to_xml(v: std.json.Value) -> str {
+    if v.is_array() {
+        let out = "<array><data>"
+        let n = aria2.util.val_len(v.clone())
+        let i: u64 = 0
+        while i < n {
+            match aria2.util.val_at(v.clone(), i) {
+                .Some(item) => out = "${out}<value>${value_to_xml(item)}</value>",
+                .None => {}
+            }
+            i += 1
+        }
+        return "${out}</data></array>"
+    }
+    if v.is_object() {
+        let out = "<struct>"
+        let text = v.encode()
+        let c = std.json.Cursor.new(std.bytes.of_str(text))
+        let cur = c
+        loop {
+            let next = try { cur.next_field()? } catch { _ => break }
+            match next {
+                .None => break,
+                .Some(f) => {
+                    let name = try { f.key_str()? } catch { _ => "" }
+                    let inner = try { f.value.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }
+                    out = "${out}<member><name>${escape(name)}</name><value>${value_to_xml(inner)}</value></member>"
+                }
+            }
+        }
+        return "${out}</struct>"
+    }
+    match v.as_str() {
+        .Some(s) => return "<string>${escape(s)}</string>",
+        .None => {}
+    }
+    match v.as_bool() {
+        .Some(b) => return if b { "<boolean>1</boolean>".clone() } else { "<boolean>0</boolean>".clone() },
+        .None => {}
+    }
+    let encoded = v.encode()
+    if aria2.util.parse_i64_opt(encoded.clone()) is .Some(_) {
+        return "<i8>${encoded.trim()}</i8>"
+    }
+    let parsed_f = aria2.util.parse_u64_opt(encoded.clone())
+    if parsed_f is .Some(_) {
+        return "<i8>${encoded.trim()}</i8>"
+    }
+    "<string></string>".clone()
+}
+
+fn fault(code: i64, message: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<methodResponse><fault><value><struct><member><name>faultCode</name><value><int>$code</int></value></member><member><name>faultString</name><value><string>${escape(message)}</string></value></member></struct></value></fault></methodResponse>"
+}
+
+pub fn handle(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, body: str) -> str needs { std.sys.Clock, std.sys.Fs } {
+    let method = match tag_span(body.clone(), "<methodName>", "</methodName>") {
+        .Some((a, b)) => unescape(body[a..b].trim()),
+        .None => "".clone(),
+    }
+    if method.len() == 0 { return fault(-32700, "Parse error") }
+    let params = "["
+    let first = true
+    let i: u64 = 0
+    while i < body.len() {
+        let p = match aria2.util.find_index(body[i..body.len()], "<param>") { .Some(o) => i + o, .None => break }
+        let pe = match aria2.util.find_index(body[p..body.len()], "</param>") { .Some(q) => p + q, .None => break }
+        let chunk = body[p..pe]
+        let vs = match aria2.util.find_index(chunk.clone(), "<value>") { .Some(q) => q + 7, .None => 0 }
+        let ve = match aria2.util.find_index(chunk[vs..chunk.len()], "</value>") { .Some(q) => vs + q, .None => chunk.len() }
+        let inner = chunk[vs..ve].trim()
+        if !first { params.push(", ") }
+        first = false
+        params.push(parse_value(aria2.util.owned(inner)))
+        i = pe + 8
+    }
+    params.push("]")
+    let req = "{\"jsonrpc\":\"2.0\",\"id\":\"xmlrpc\",\"method\":${aria2.util.json_str(method)},\"params\":$params}"
+    let reply = aria2.rpc.dispatch(state, req)
+    let doc = try { std.json.Value.parse(reply.body)? } catch { _ => return fault(-32603, "internal error") }
+    match aria2.util.val_get(doc.clone(), "error") {
+        .Some(err) => {
+            let code = aria2.util.val_i64(err.clone(), "code")
+            let msg = aria2.util.val_str(err, "message") ?? "error".clone()
+            return fault(code, msg)
+        }
+        .None => {}
+    }
+    let result = match aria2.util.val_get(doc, "result") { .Some(r) => r, .None => std.json.Value.Null }
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<methodResponse><params><param><value>${value_to_xml(result)}</value></param></params></methodResponse>"
+}

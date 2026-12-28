@@ -309,12 +309,20 @@ FPS
 python3 "$TMP/ftp_server.py" "$TMP/www" "$FTP_PORT" >/dev/null 2>&1 &
 FTP_PID=$!
 sleep 0.5
-"$DIST/motrix" add "ftp://127.0.0.1:$FTP_PORT/data.bin" --dir "$TMP/ftp-dl" >/dev/null
-st=$(wait_task_status "data.bin")
+cp "$TMP/www/data.bin" "$TMP/www/ftp.bin"
+"$DIST/motrix" add "ftp://127.0.0.1:$FTP_PORT/ftp.bin" --dir "$TMP/ftp-dl" >/dev/null
+st=$(wait_task_status "ftp.bin")
 [ "$st" = "completed" ] || { echo "ftp download failed: $st"; exit 1; }
-sha_ftp=$(sha256sum "$TMP/ftp-dl/data.bin" | awk '{print $1}')
+sha_ftp=$(sha256sum "$TMP/ftp-dl/ftp.bin" | awk '{print $1}')
 [ "$sha_src" = "$sha_ftp" ] || { echo "ftp checksum mismatch"; exit 1; }
 kill "$FTP_PID" 2>/dev/null || true
+echo "  ok"
+
+echo "[9] aria2 XML-RPC"
+xml1=$(curl -s -X POST "http://127.0.0.1:$RPC_PORT/rpc" -H 'content-type: text/xml' --data-binary '<?xml version="1.0"?><methodCall><methodName>aria2.getVersion</methodName><params><param><value><string>token:secret</string></value></param></params></methodCall>')
+echo "$xml1" | grep -q '1.37.0' || { echo "xmlrpc getVersion failed: $xml1"; exit 1; }
+xml2=$(curl -s -X POST "http://127.0.0.1:$RPC_PORT/rpc" -H 'content-type: text/xml' --data-binary '<?xml version="1.0"?><methodCall><methodName>aria2.addUri</methodName><params><param><value><string>token:secret</string></value></param><param><value><array><data><value><string>http://127.0.0.1:18290/data.bin</string></value></data></array></value></param><param><value><struct><member><name>dir</name><value><string>/tmp/xmlrpc-dl</string></value></member></struct></value></param></params></methodCall>')
+echo "$xml2" | grep -q '<string>' || { echo "xmlrpc addUri failed: $xml2"; exit 1; }
 echo "  ok"
 
 echo "[6] HTTP API"

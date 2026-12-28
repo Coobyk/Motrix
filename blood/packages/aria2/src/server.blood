@@ -9,6 +9,7 @@ pub layer RpcApp(move state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manage
         b.add(.Post, "/jsonrpc", 0)?
         b.add(.Get, "/jsonrpc", 1)?
         b.add(.Get, "/", 2)?
+        b.add(.Post, "/rpc", 3)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -22,7 +23,12 @@ pub layer RpcApp(move state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manage
                 json_response(200, reply.body)
             }
             1 => json_response(405, "{\"error\":\"use POST /jsonrpc\"}"),
-            2 => http.Response.text(200, "aria2 1.37.0 (Blood rewrite) — JSON-RPC at POST /jsonrpc\n"),
+            2 => http.Response.text(200, "aria2 1.37.0 (Blood rewrite) — JSON-RPC at POST /jsonrpc, XML-RPC at POST /rpc\n"),
+            3 => {
+                let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                let reply = aria2.xmlrpc.handle(state, body)
+                http.Response.text(200, reply).with_content_type("text/xml; charset=utf-8")
+            }
             _ => http.Response.status(404),
         }
     }

@@ -92,8 +92,8 @@ Recently closed gaps (implemented in the Blood port, see `PARITY.md`):
 - Dashboard tile layout (`app.dashboardTiles`), 20-language UI localisation.
 - Session restore: unfinished tasks missing from aria2 are re-added.
 - aria2 engine extras: `--conditional-get`, `--load-cookies`/`--save-cookies`,
-  checksum verification, download hooks, FTP downloads (`ftp://`), and the
-  expanded JSON-RPC method set.
+  checksum verification, download hooks, FTP downloads (`ftp://`), XML-RPC at
+  `POST /rpc`, and the expanded JSON-RPC method set.
 - BloodUI: downloads search and sort, task detail panel (files, URI count,
   info hash, open folder), BT file listing, localised labels.
 

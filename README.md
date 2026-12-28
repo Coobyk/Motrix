@@ -56,6 +56,8 @@ upstream does), and BitTorrent uses
 - **FTP downloads** — `ftp://` URLs (anonymous or `user:pass@host`, passive
   mode with `EPSV` and `PASV` fallback, `REST` resume) are handled by the
   Blood aria2 engine (no FTPS/SFTP).
+- **XML-RPC** — the Blood aria2 engine also serves aria2's XML-RPC protocol at
+  `POST /rpc` (method calls, simple values, arrays, structs, faults).
 - **Checksum verification and download hooks** — the Blood aria2 engine verifies
   `--checksum=sha-256=…`/`sha-1=…` and runs `--on-download-start`,
   `--on-download-complete` and `--on-download-error` shells with aria2's

@@ -42,7 +42,8 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | JSON-RPC (MDXP subset) | `@motrix/mdxp`, `src/server/index.ts` | `server.blood` `/rpc` | Port (subset) | `query:getStats` E2E |
 | aria2 JSON-RPC protocol | aria2 `rpc` | `aria2/src/rpc.blood` | Port (HTTP(S) task subset) | `tests/integration.sh` group 3 |
 | aria2 checksum / hooks / cookies / conditional-get | `--checksum`, `--on-download-*`, cookies, `--conditional-get` | `aria2/src/engine.blood` | Port | integration groups 3 and 7 |
-| Integration suite | — | `tests/integration.sh` | Port | 8 groups passing in a Heaven sandbox |
+| aria2 XML-RPC | `POST /rpc` | `aria2/src/xmlrpc.blood` | Port | integration group 9 |
+| Integration suite | — | `tests/integration.sh` | Port | 9 groups passing in a Heaven sandbox |
 | Event stream | `/rpc/events` WS | `/api/events` snapshot | Difference | returns current snapshot; UI polls 1 Hz |
 | Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 9 headless BloodUI tests (incl. detail panel, search, sort, plugins, tiles); screens in spec |
 | Engine restart | `engine-supervisor.ts` | `aria2.blood` `stop_engine`/`ensure_engine` | Port | `POST /api/engine/restart` |
@@ -72,9 +73,10 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
    and magnet tasks run through a `motrix-bt` worker built on
    `nexxeln/btorrent` (vendored under `blood/packages/btorrent`).
 2. **Transport.** The app talks to aria2 over HTTP JSON-RPC (loopback) rather
-   than WebSocket; all needed methods are available. The browser-extension
-   bridge is an HTTP polling API (`/api/bridge/*`) rather than the upstream
-   WebSocket/native-messaging protocol.
+   than WebSocket; all needed methods are available. The Blood aria2 engine
+   also serves XML-RPC at `POST /rpc`. The browser-extension bridge is an HTTP
+   polling API (`/api/bridge/*`) rather than the upstream WebSocket/native-messaging
+   protocol.
 3. **UI** is a native BloodUI (`bloodui` GPUI-style) window with Dashboard /
    Downloads / Trackers / Notifications / Settings, add-download dialog,
    light/dark themes, task actions and scrollable lists. It aims for layout
