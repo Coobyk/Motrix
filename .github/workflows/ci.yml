@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.24
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Check
+        working-directory: blood
+        run: blood check
+
+      - name: Unit tests
+        working-directory: blood
+        run: blood test
+
+      - name: Build binaries
+        working-directory: blood
+        run: |
+          mkdir -p build
+          blood build aria2.cli.main -o ./build/aria2c
+          blood build motrix.cli.main -o ./build/motrix
+          blood build motrix.cli.bt.main -o ./build/motrix-bt
+          blood build motrix.cli.bt_seed.main -o ./build/motrix-bt-seed
+          blood build motrix.ui.main -o ./build/motrix-ui
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.24
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Integration tests
+        run: tests/integration.sh
