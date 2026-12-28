@@ -277,3 +277,9 @@ crate-specific notices are preserved separately:
 
 If you believe a third-party asset is present in this repository but is not
 listed above, please open an issue or a pull request updating this file.
+
+## UI icons
+
+The BloodUI desktop interface embeds a small set of outline icons from Lucide
+(https://lucide.dev), sourced via lunicons.app, under the ISC License. They are
+inlined as SVG source strings in `blood/packages/motrix-ui/src/icons.blood`.

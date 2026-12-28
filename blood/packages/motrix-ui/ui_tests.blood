@@ -232,3 +232,17 @@ test "task detail panel renders" {
     let detail_text = frame_text(detail)
     assert detail_text.contains("ubuntu.iso") && detail_text.contains("Files (1)")
 }
+
+test "lunicons icon svgs rasterize to visible pixels" {
+    for src in [motrix.ui.icons.MENU.clone(), motrix.ui.icons.SETTINGS.clone(), motrix.ui.icons.PAUSE.clone(), motrix.ui.icons.X.clone()] {
+        let bmp = try { bloodui.rasterize_svg_bytes(src, 16, 16)? } catch { _ => bloodui.DecodedBitmap { width: 0, height: 0, pixels: [] } }
+        assert bmp.width == 16 && bmp.height == 16
+        let opaque = 0u64
+        let i = 0u64
+        while i + 3 < bmp.pixels.len() {
+            if bmp.pixels[i + 3] > 0 { opaque = opaque + 1 }
+            i = i + 4
+        }
+        assert opaque > 0
+    }
+}

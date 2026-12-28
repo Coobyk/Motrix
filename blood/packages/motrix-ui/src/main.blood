@@ -247,6 +247,7 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock,
         return 1
     } }
     let _ = native.window.load_system_fonts()
+    motrix.ui.icons.register(mut native)
     let running = true
     let last_refresh: i64 = 0
     refresh_data(mut app)

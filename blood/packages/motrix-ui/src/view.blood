@@ -54,31 +54,35 @@ pub fn palette(dark: bool) -> Palette {
     }
 }
 
-fn rail_button(text: str, id: str, active: bool, p: Palette) -> bloodui.Div {
+fn icon(key: str, size: f32, color: bloodui.Rgba) -> bloodui.Svg {
+    bloodui.Svg.new(key.clone(), bloodui.size(bloodui.px(size), bloodui.px(size))).tint(color)
+}
+
+fn rail_button(key: str, id: str, active: bool, p: Palette) -> bloodui.Div {
     let base = bloodui.div().id(bloodui.ElementId.new(id.clone())).w(.Px(44.0)).h(.Px(44.0))
         .rounded(RADIUS).flex_row().items_center().justify_center().cursor_pointer()
     let base = if active { base.bg(p.pill) } else { base }
-    base.child(t(text, 18.0, if active { p.text } else { p.muted }))
+    base.child(icon(key, 18.0, if active { p.text } else { p.muted }))
 }
 
-fn mini_btn(label: str, id: str, p: Palette) -> bloodui.Div {
-    bloodui.div().id(bloodui.ElementId.new(id.clone())).px(8.0).py(4.0).rounded(RADIUS).cursor_pointer()
-        .bg(p.pill).border_color(p.border).border_1().child(t(label, 11.0, p.text))
+fn icon_btn(key: str, id: str, p: Palette) -> bloodui.Div {
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).px(8.0).py(6.0).rounded(RADIUS).cursor_pointer()
+        .bg(p.pill).border_color(p.border).border_1().child(icon(key, 15.0, p.text))
 }
 
-fn card_action(label: str, id: str, p: Palette, strong: bool) -> bloodui.Div {
+fn card_action(key: str, id: str, p: Palette, strong: bool) -> bloodui.Div {
     let col = if strong { p.text } else { p.muted }
-    bloodui.div().id(bloodui.ElementId.new(id.clone())).px(9.0).py(5.0).cursor_pointer()
-        .child(t(label, 11.0, col))
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).px(8.0).py(5.0).cursor_pointer()
+        .child(icon(key, 14.0, col))
 }
 
-fn group_item(state: motrix.ui.state.UiState, group: str, icon: str, label: str, p: Palette) -> bloodui.Div {
+fn group_item(state: motrix.ui.state.UiState, group: str, icon_key: str, label: str, p: Palette) -> bloodui.Div {
     let active = (state.view == .Downloads || state.view == .Dashboard) && state.group == group
     bloodui.div().id(bloodui.ElementId.new("group:${group}".clone())).w_full().px(12.0).py(10.0).rounded(RADIUS).cursor_pointer()
         .flex_row().items_center().gap(10.0)
         .bg(if active { p.pill } else { p.panel2 })
         .border_color(if active { p.border } else { p.panel2 }).border_1()
-        .child(t(icon, 10.0, if active { p.text } else { p.muted }))
+        .child(icon(icon_key, 14.0, if active { p.text } else { p.muted }))
         .child(t(label, 14.0, if active { p.text } else { p.muted }))
 }
 
@@ -104,11 +108,11 @@ fn rail(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(bloodui.div().w(.Px(34.0)).h(.Px(34.0)).rounded(RADIUS).bg(if state.dark { p.pill } else { bloodui.rgb(0x202124) })
             .flex_row().items_center().justify_center().child(t("M", 20.0, bloodui.rgb(0xffffff))))
         .child(bloodui.div().h(.Px(14.0)))
-        .child(rail_button("≡", "drawer-toggle", state.drawer_open, p))
-        .child(rail_button("+", "open-add", false, p))
+        .child(rail_button("icon.menu".clone(), "drawer-toggle", state.drawer_open, p))
+        .child(rail_button("icon.plus".clone(), "open-add", false, p))
         .child(bloodui.div().flex_1())
-        .child(rail_button("S", "nav:settings", state.view == .Settings, p))
-        .child(rail_button("?", "about", false, p))
+        .child(rail_button("icon.settings".clone(), "nav:settings", state.view == .Settings, p))
+        .child(rail_button("icon.help".clone(), "about", false, p))
 }
 
 fn tasks_panel(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
@@ -119,9 +123,9 @@ fn tasks_panel(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     }
     bloodui.div().flex_col().w(.Px(220.0)).h_full().p(12.0).gap(4.0).bg(p.panel2)
         .child(t("Tasks", 16.0, p.text).px(10.0).py(8.0))
-        .child(group_item(state.clone(), "downloading".clone(), "▶", "Downloading", p))
-        .child(group_item(state.clone(), "waiting".clone(), "❙❙", "Waiting", p))
-        .child(group_item(state.clone(), "stopped".clone(), "■", "Stopped", p))
+        .child(group_item(state.clone(), "downloading".clone(), "icon.download".clone(), "Downloading", p))
+        .child(group_item(state.clone(), "waiting".clone(), "icon.clock".clone(), "Waiting", p))
+        .child(group_item(state.clone(), "stopped".clone(), "icon.check".clone(), "Stopped", p))
         .child(bloodui.div().flex_1())
         .child(bloodui.div().flex_col().gap(6.0).px(10.0).py(8.0)
             .child(sparkline(state.down_history.clone(), 26.0, p.accent, p))
@@ -156,9 +160,9 @@ fn sparkline(samples: Vec<u64>, height: f32, color: bloodui.Rgba, p: Palette) ->
 
 fn task_card(task: motrix.core.db.Task, lang: str, p: Palette) -> bloodui.Div {
     let active = task.status == "downloading" || task.status == "queued" || task.status == "seeding"
-    let act_label = if active { tr_lang(lang.clone(), "btn.pause".clone()) }
-        else if task.status == "paused" { tr_lang(lang.clone(), "btn.resume".clone()) }
-        else if task.status == "error" { tr_lang(lang.clone(), "btn.retry".clone()) }
+    let act_icon = if active { "icon.pause".clone() }
+        else if task.status == "paused" { "icon.play".clone() }
+        else if task.status == "error" { "icon.refresh".clone() }
         else { "".clone() }
     let act_id = if active { "act:pause:${task.id}" }
         else if task.status == "paused" { "act:resume:${task.id}" }
@@ -166,12 +170,12 @@ fn task_card(task: motrix.core.db.Task, lang: str, p: Palette) -> bloodui.Div {
         else { "".clone() }
     let actions = bloodui.div().flex_row().items_center().rounded_full().bg(p.pill).border_color(p.border).border_1()
     if act_id.len() > 0 {
-        actions = actions.child(card_action(act_label, act_id, p, true))
+        actions = actions.child(card_action(act_icon, act_id, p, true))
     }
     let actions = actions
-        .child(card_action("✕", "act:remove:${task.id}".clone(), p, false))
-        .child(card_action("Open", "act:open:${task.id}".clone(), p, false))
-        .child(card_action("Info", "act:detail:${task.id}".clone(), p, false))
+        .child(card_action("icon.x".clone(), "act:remove:${task.id}".clone(), p, false))
+        .child(card_action("icon.folder".clone(), "act:open:${task.id}".clone(), p, false))
+        .child(card_action("icon.info".clone(), "act:detail:${task.id}".clone(), p, false))
     let left = "${motrix.core.util.format_bytes(task.downloadedBytes.to_i64())} / ${motrix.core.util.format_bytes(task.totalBytes.to_i64())}"
     let right = if active {
         "${motrix.core.util.format_speed(task.downloadSpeed.to_i64())} · Remaining ${motrix.core.util.format_eta(task.etaSeconds.to_i64())}".clone()
@@ -195,9 +199,9 @@ fn tasks_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let head = bloodui.div().flex_row().items_center().gap(8.0).pb(10.0)
         .child(t(group_title(state.clone()), 20.0, p.text))
         .child(bloodui.div().flex_1())
-        .child(mini_btn("Refresh", "refresh".clone(), p))
-        .child(mini_btn("Resume all", "act:resume-all".clone(), p))
-        .child(mini_btn("Pause all", "act:pause-all".clone(), p))
+        .child(icon_btn("icon.refresh".clone(), "refresh".clone(), p))
+        .child(icon_btn("icon.play".clone(), "act:resume-all".clone(), p))
+        .child(icon_btn("icon.pause".clone(), "act:pause-all".clone(), p))
     let mut_list = bloodui.div().flex_col().gap(10.0)
     for task in list.clone() {
         mut_list = mut_list.child(task_card(task, state.lang.clone(), p))
@@ -215,10 +219,10 @@ fn drawer(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     bloodui.div().absolute().top(.Px(0.0)).left(.Px(72.0)).w(.Px(210.0)).h_full().flex_col().gap(4.0).p(12.0)
         .bg(p.panel2).border_color(p.border).border_1()
         .child(t(if state.engine_ready { "Engine ready" } else { "Engine stopped" }, 11.0, if state.engine_ready { p.ok } else { p.err }).px(10.0).py(4.0))
-        .child(nav_item("Trackers".clone(), "nav:trackers".clone(), state.view == .Trackers, p, 0))
-        .child(nav_item("Notifications".clone(), "nav:notifications".clone(), state.view == .Notifications, p, state.unread))
-        .child(nav_item("Settings".clone(), "nav:settings".clone(), state.view == .Settings, p, 0))
-        .child(nav_item("About".clone(), "about".clone(), false, p, 0))
+        .child(nav_item("icon.globe".clone(), "Trackers".clone(), "nav:trackers".clone(), state.view == .Trackers, p, 0))
+        .child(nav_item("icon.bell".clone(), "Notifications".clone(), "nav:notifications".clone(), state.view == .Notifications, p, state.unread))
+        .child(nav_item("icon.settings".clone(), "Settings".clone(), "nav:settings".clone(), state.view == .Settings, p, 0))
+        .child(nav_item("icon.info".clone(), "About".clone(), "about".clone(), false, p, 0))
 }
 
 
@@ -282,11 +286,12 @@ fn empty_state(text: str, p: Palette) -> bloodui.Div {
         .child(t(text, 16.0, p.muted))
 }
 
-fn nav_item(label: str, id: str, active: bool, p: Palette, badge: u64) -> bloodui.Div {
+fn nav_item(icon_key: str, label: str, id: str, active: bool, p: Palette, badge: u64) -> bloodui.Div {
     let base = bloodui.div().id(bloodui.ElementId.new(id.clone())).w_full().px(12.0).py(9.0).rounded(RADIUS)
         .cursor_pointer().flex_row().items_center().gap(8.0)
     let base = if active { base.bg(p.panel) } else { base }
-    let base = base.child(t(label, 14.0, if active { p.text } else { p.muted }))
+    let base = base.child(icon(icon_key, 14.0, if active { p.text } else { p.muted }))
+        .child(t(label, 14.0, if active { p.text } else { p.muted }))
     if badge > 0 {
         base.child(bloodui.div().flex_1())
             .child(bloodui.div().px(6.0).py(1.0).rounded_full().bg(p.accent).child(t("${badge}", 10.0, bloodui.rgb(0xffffff))))
