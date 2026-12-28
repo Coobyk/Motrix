@@ -21,6 +21,7 @@ pub struct UiState {
     pub tracker_editing: bool = false,
     pub tracker_value: str = "",
     pub search: str = "",
+    pub sort: str = "name",
     pub detail_id: str = "",
     pub detail_files: Vec<motrix.core.tasks.FileInfo> = [],
     pub pending: Option<str> = .None,
@@ -109,6 +110,12 @@ pub fn apply_click(mut state: UiState, name: str) -> bool {
     }
     if name == "detail-close" {
         state.detail_id = "".clone()
+        return true
+    }
+    if name == "sort-cycle" {
+        if state.sort == "name" { state.sort = "status".clone() }
+        else if state.sort == "status" { state.sort = "progress".clone() }
+        else { state.sort = "name".clone() }
         return true
     }
     if name == "search-open" {

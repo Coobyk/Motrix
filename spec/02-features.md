@@ -91,6 +91,10 @@ Recently closed gaps (implemented in the Blood port, see `PARITY.md`):
   script; XDG autostart and `magnet:`/`motrix:` handler registration.
 - Dashboard tile layout (`app.dashboardTiles`), 20-language UI localisation.
 - Session restore: unfinished tasks missing from aria2 are re-added.
+- aria2 engine extras: `--conditional-get`, `--load-cookies`/`--save-cookies`,
+  checksum verification, download hooks, and the expanded JSON-RPC method set.
+- BloodUI: downloads search and sort, task detail panel (files, URI count,
+  info hash, open folder), BT file listing, localised labels.
 
 Still out of scope:
 

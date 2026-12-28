@@ -9,6 +9,7 @@ DIST="${DIST:-$ROOT/build}"
 HTTP_PORT="${HTTP_PORT:-18290}"
 RPC_PORT="${RPC_PORT:-18291}"
 API_PORT="${API_PORT:-18292}"
+COOKIE_PORT="${COOKIE_PORT:-18293}"
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   mkdir -p "$DIST"
@@ -39,7 +40,7 @@ KPY
 }
 cleanup() {
   set +e
-  for pid in "${SEED_PID:-}" "${ARIA_PID:-}" "${HTTP_PID:-}" "${API_PID:-}"; do
+  for pid in "${SEED_PID:-}" "${ARIA_PID:-}" "${HTTP_PID:-}" "${API_PID:-}" "${COOKIE_PID:-}"; do
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; fi
   done
   kill_stale
@@ -174,6 +175,58 @@ if [ "$bt_status" != "completed" ]; then
 fi
 sha_bt=$(sha256sum "$TMP/btout/data.bin" | awk '{print $1}')
 [ "$sha_src" = "$sha_bt" ] || { echo "bt checksum mismatch"; exit 1; }
+echo "  ok"
+
+echo "[7] aria2 cookies + conditional-get"
+cat > "$TMP/cookie_server.py" <<'PYS'
+import http.server, sys
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_HEAD(self):
+        self.route(True)
+    def do_GET(self):
+        self.route(False)
+    def route(self, head):
+        if self.path.startswith("/cookie.bin"):
+            if "session=ok" not in self.headers.get("Cookie", ""):
+                self.send_response(401)
+                self.end_headers()
+                return
+            body = b"cookie-ok"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Disposition", 'attachment; filename="cookie.bin"')
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+        elif self.path.startswith("/cond.bin"):
+            body = b"conditional-body"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Last-Modified", "Wed, 21 Oct 2025 07:28:00 GMT")
+            self.send_header("Content-Disposition", 'attachment; filename="cond.bin"')
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+PYS
+python3 "$TMP/cookie_server.py" "$COOKIE_PORT" >/dev/null 2>&1 &
+COOKIE_PID=$!
+sleep 0.5
+printf '127.0.0.1\tFALSE\t/\tFALSE\t0\tsession\tok\n' > "$TMP/cookies.txt"
+"$DIST/aria2c" --dir "$TMP/cookie-dl" --load-cookies "$TMP/cookies.txt" "http://127.0.0.1:$COOKIE_PORT/cookie.bin" >/dev/null
+[ -f "$TMP/cookie-dl/cookie.bin" ] || { echo "cookie download failed"; exit 1; }
+"$DIST/aria2c" --dir "$TMP/cond" --conditional-get "http://127.0.0.1:$COOKIE_PORT/cond.bin" >/dev/null
+[ -f "$TMP/cond/cond.bin" ] || { echo "conditional-get download failed"; exit 1; }
+[ -f "$TMP/cond/cond.bin.lastmod" ] || { echo "conditional-get marker missing"; exit 1; }
+"$DIST/aria2c" --dir "$TMP/cond" --conditional-get "http://127.0.0.1:$COOKIE_PORT/cond.bin" >/dev/null || { echo "conditional-get second run failed"; exit 1; }
+kill "$COOKIE_PID" 2>/dev/null || true
 echo "  ok"
 
 echo "[6] HTTP API"

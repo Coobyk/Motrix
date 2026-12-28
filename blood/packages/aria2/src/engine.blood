@@ -6,6 +6,7 @@ pub struct Probe {
     pub filename: str,
     pub url: str,
     pub status: u16,
+    pub last_modified: str = "",
 }
 
 fn timeout_of(o: aria2.options.Options) -> http.ClientTimeout {
@@ -26,9 +27,76 @@ fn auth_header(o: aria2.options.Options) -> Option<str> {
     Option.Some("Basic $encoded")
 }
 
-fn build_request0(move r0: http.ClientRequest, o: aria2.options.Options, range: Option<(u64, u64)>, max_bytes: u64) -> Option<http.ClientRequest> {
+
+fn url_host_path(url: str) -> (str, str) {
+    let start = match aria2.util.find_index(url, "://") { .Some(i) => i + 3, .None => 0 }
+    let rest = url[start..url.len()]
+    let slash = match aria2.util.find_index(rest, "/") { .Some(i) => i, .None => rest.len() }
+    let host = rest[0..slash]
+    let path = if slash < rest.len() { rest[slash..rest.len()] } else { "/" }
+    (aria2.util.owned(host), aria2.util.owned(path))
+}
+
+fn host_no_port(host: str) -> str {
+    match aria2.util.find_index(host, ":") {
+        .Some(i) => aria2.util.owned(host[0..i]),
+        .None => aria2.util.owned(host),
+    }
+}
+
+fn cookie_header(o: aria2.options.Options, url: str) -> str needs { std.sys.Fs } {
+    if o.load_cookies.trim().len() == 0 { return "".clone() }
+    let text = try { std.sys.Fs.read_text(o.load_cookies.clone())? } catch { _ => return "".clone() }
+    let (host_raw, path) = url_host_path(url)
+    let host = host_no_port(host_raw)
+    let b = std.bytes.Bytes.new()
+    let first = true
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.len() == 0 { continue }
+        if line.starts_with("#") && !line.starts_with("#HttpOnly_") { continue }
+        let mut_line = if line.starts_with("#HttpOnly_") { aria2.util.owned(line[10..line.len()]) } else { aria2.util.owned(line) }
+        let parts = mut_line.split("\t")
+        if parts.len() < 7 { continue }
+        let dom0 = parts[0].trim()
+        let dom = if dom0.starts_with(".") { aria2.util.owned(dom0[1..dom0.len()]) } else { aria2.util.owned(dom0) }
+        let cpath = parts[2].trim()
+        if host.ends_with(dom.clone()) && path.starts_with(cpath) {
+            if !first { b.push_str("; ") }
+            first = false
+            b.push_str("${parts[5].trim()}=${parts[6].trim()}")
+        }
+    }
+    b.to_str() ?? ""
+}
+
+fn save_set_cookie(o: aria2.options.Options, url: str, resp: http.ClientResponse) needs { std.sys.Fs } {
+    if o.save_cookies.trim().len() == 0 { return }
+    match resp.header("set-cookie") {
+        .Some(v) => {
+            let (host_raw, _) = url_host_path(url)
+            let host = host_no_port(host_raw)
+            let semi = match aria2.util.find_index(v, ";") { .Some(i) => i, .None => v.len() }
+            let nv = v[0..semi].trim()
+            let eq = match aria2.util.find_index(nv, "=") { .Some(i) => i, .None => return }
+            let name = nv[0..eq].trim()
+            let value = nv[eq + 1..nv.len()].trim()
+            let line = "${host}\tFALSE\t/\tFALSE\t0\t${name}\t${value}\n"
+            let prev = try { std.sys.Fs.read_text(o.save_cookies.clone())? } catch { _ => "".clone() }
+            let body = "${prev}${line}"
+            let _ = try { std.sys.Fs.write(o.save_cookies.clone(), std.bytes.of_str(body))?; true } catch { _ => false }
+        }
+        .None => {}
+    }
+}
+
+fn build_request0(move r0: http.ClientRequest, o: aria2.options.Options, range: Option<(u64, u64)>, max_bytes: u64) -> Option<http.ClientRequest> needs { std.sys.Fs } {
+    let cookie = cookie_header(o.clone(), r0.url.clone())
     let req = r0.with_timeout(timeout_of(o.clone())).with_max_response_bytes(max_bytes)
     req = try { req.with_header("user-agent", o.user_agent.clone())? } catch { _ => return Option.None }
+    if cookie.len() > 0 {
+        req = try { req.with_header("cookie", cookie)? } catch { _ => return Option.None }
+    }
     if o.referer.len() > 0 {
         req = try { req.with_header("referer", o.referer.clone())? } catch { _ => return Option.None }
     }
@@ -55,11 +123,11 @@ fn build_request0(move r0: http.ClientRequest, o: aria2.options.Options, range: 
     Option.Some(req)
 }
 
-fn get_request(url: str, o: aria2.options.Options, range: Option<(u64, u64)>, max_bytes: u64) -> Option<http.ClientRequest> {
+fn get_request(url: str, o: aria2.options.Options, range: Option<(u64, u64)>, max_bytes: u64) -> Option<http.ClientRequest> needs { std.sys.Fs } {
     build_request0(http.ClientRequest.get(url), o, range, max_bytes)
 }
 
-fn head_request(url: str, o: aria2.options.Options) -> Option<http.ClientRequest> {
+fn head_request(url: str, o: aria2.options.Options) -> Option<http.ClientRequest> needs { std.sys.Fs } {
     build_request0(http.ClientRequest.head(url), o, .None, 65536)
 }
 
@@ -77,6 +145,11 @@ fn apply_headers_to_probe(orig: Probe, resp: http.ClientResponse) -> Probe {
         supports_ranges: orig.supports_ranges,
         filename: orig.filename.clone(),
         url: if resp.url.len() > 0 { resp.url.clone() } else { orig.url.clone() },
+        last_modified: orig.last_modified.clone(),
+    }
+    match resp.header("last-modified") {
+        .Some(v) => out.last_modified = aria2.util.owned(v),
+        .None => {}
     }
     match resp.header("content-disposition") {
         .Some(v) => match aria2.util.content_disposition_name(v) {
@@ -101,13 +174,14 @@ fn apply_headers_to_probe(orig: Probe, resp: http.ClientResponse) -> Probe {
     out
 }
 
-pub fn probe(url: str, o: aria2.options.Options) -> Probe needs { http.Client } {
+pub fn probe(url: str, o: aria2.options.Options) -> Probe needs { http.Client, std.sys.Fs } {
     let res = Probe {
         total: 0,
         supports_ranges: false,
         filename: aria2.util.url_basename(url),
         url: url.clone(),
         status: 0,
+        last_modified: "".clone(),
     }
     // 1. HEAD
     let head_req = head_request(url, o.clone())
@@ -116,7 +190,8 @@ pub fn probe(url: str, o: aria2.options.Options) -> Probe needs { http.Client } 
             Option.Some(http.execute_with_redirects(req, http.RedirectConfig {})?)
         } catch { _ => Option.None }
         if resp is .Some(r) {
-            res = apply_headers_to_probe(res, r)
+            res = apply_headers_to_probe(res, r.clone())
+            save_set_cookie(o.clone(), url.clone(), r)
         }
     }
     if res.status >= 400 { return res }
@@ -131,6 +206,7 @@ pub fn probe(url: str, o: aria2.options.Options) -> Probe needs { http.Client } 
             match resp {
                 .Some(r) => {
                     res = apply_headers_to_probe(res, r.clone())
+                    save_set_cookie(o.clone(), url.clone(), r.clone())
                     if r.status == 206 {
                         res.supports_ranges = true
                         match r.header("content-range") {
@@ -379,6 +455,16 @@ pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, t
     let name0 = pick_filename(o.clone(), p.filename.clone(), p.url.clone())
     // Resume detection
     let out_probe = std.path.join(o.dir.clone(), name0.clone())
+    if o.conditional_get && p.last_modified.len() > 0 {
+        let marker = std.path.join(o.dir.clone(), "${name0}.lastmod".clone())
+        let prev = try { std.sys.Fs.read_text(marker.clone())? } catch { _ => "".clone() }
+        if aria2.util.exists(out_probe.clone()) && prev.trim() == p.last_modified.trim() {
+            let _ = aria2.manager.set_resolved(state, gid.clone(), name0.clone(), total, Vec.new<aria2.task.Segment>(), p.url.clone())
+            aria2.manager.set_status(state, gid.clone(), "complete".clone(), 0, "")
+            return
+        }
+        let _ = try { std.sys.Fs.write(marker.clone(), std.bytes.of_str(p.last_modified.trim().clone()))?; true } catch { _ => false }
+    }
     let existing_control = aria2.control.load_control(out_probe)
     let mut_resuming = false
     let mut_segments = Vec.new<aria2.task.Segment>()

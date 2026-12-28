@@ -12,6 +12,12 @@ pub struct CreateOutcome {
 }
 
 @derive(std.Json)
+pub struct TorrentFileEntry {
+    pub path: str,
+    pub size: u64,
+}
+
+@derive(std.Json)
 pub struct TorrentInfo {
     pub ok: bool,
     pub name: str,
@@ -20,6 +26,7 @@ pub struct TorrentInfo {
     pub file_count: u64,
     pub piece_count: u64,
     pub trackers: Vec<str>,
+    pub files: Vec<TorrentFileEntry>,
     pub error: str,
 }
 
@@ -99,6 +106,7 @@ pub fn parse(bytes: [u8]) -> TorrentInfo {
         file_count: 0,
         piece_count: 0,
         trackers: Vec.new<str>(),
+        files: Vec.new<TorrentFileEntry>(),
         error: "".clone(),
     }
     let meta = try { btorrent.Metainfo.parse(bytes)? } catch { btorrent.Fault { message, .. } => {
@@ -109,6 +117,12 @@ pub fn parse(bytes: [u8]) -> TorrentInfo {
     for tr in meta.trackers {
         trackers.push(motrix.core.util.owned(tr.url))
     }
+    let files = Vec.new<TorrentFileEntry>()
+    for f in meta.layout.files {
+        if !f.pad {
+            files.push(TorrentFileEntry { path: motrix.core.util.owned(f.path), size: f.size })
+        }
+    }
     TorrentInfo {
         ok: true,
         name: motrix.core.util.owned(meta.layout.name),
@@ -117,6 +131,7 @@ pub fn parse(bytes: [u8]) -> TorrentInfo {
         file_count: real_file_count(meta.layout),
         piece_count: meta.layout.pieces().to_u64(),
         trackers,
+        files,
         error: "".clone(),
     }
 }

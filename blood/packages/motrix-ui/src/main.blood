@@ -184,6 +184,18 @@ fn process_pending(mut app: bloodui.App, s: motrix.core.settings.Settings) needs
             }
             if cmd.starts_with("act:") {
                 let (verb, id) = task_action(cmd.clone())
+                if verb == "open" {
+                    match (try { motrix.core.db.get_task(id.clone())? } catch { _ => Option.None<motrix.core.db.Task> }) {
+                        .Some(task) => {
+                            let c = std.sys.command("xdg-open".clone())
+                            std.sys.arg(mut c, task.saveDir.clone())
+                            let _ = try { let _ = std.sys.Process.run(c)?; () } catch { _ => () }
+                            set_message(mut app, "Opened ${task.saveDir}")
+                        }
+                        .None => set_message(mut app, "Task not found"),
+                    }
+                    return
+                }
                 let outcome = if verb == "pause" { motrix.core.tasks.pause_task(s.clone(), id.clone()) }
                     else if verb == "resume" { motrix.core.tasks.resume_task(s.clone(), id.clone()) }
                     else if verb == "retry" { motrix.core.tasks.retry_task(s.clone(), id.clone()) }
@@ -204,7 +216,7 @@ fn register_handlers(mut window: bloodui.Window, state: motrix.ui.state.UiState)
     let ids = Vec.new<str>()
     for id in ["nav:dashboard", "nav:downloads", "nav:trackers", "nav:notifications", "nav:settings",
         "open-add", "add-cancel", "add-submit", "add-paused", "theme-toggle",
-        "dismiss-message", "detail-close", "search-open", "search-clear", "act:pause-all", "act:resume-all", "act:clear",
+        "dismiss-message", "detail-close", "search-open", "search-clear", "sort-cycle", "act:pause-all", "act:resume-all", "act:clear",
         "act:trackers-update", "tracker-open", "tracker-cancel", "tracker-submit",
         "act:notifications-read", "act:engine-restart",
         "filter:all", "filter:active", "filter:completed", "filter:error",
@@ -226,6 +238,7 @@ fn register_handlers(mut window: bloodui.Window, state: motrix.ui.state.UiState)
         ids.push("act:remove:${task.id}")
         ids.push("act:retry:${task.id}")
         ids.push("act:detail:${task.id}")
+        ids.push("act:open:${task.id}")
     }
     for url in state.trackers {
         ids.push("act:tracker-remove:${url}")

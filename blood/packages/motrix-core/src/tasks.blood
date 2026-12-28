@@ -542,6 +542,7 @@ fn create_bt_task(s: motrix.core.settings.Settings, req: CreateRequest, torrent:
         task_info_hash = info.info_hash.clone()
         task_files = info.file_count
         task_total = info.total_bytes
+        let _ = try { motrix.core.db.kv_set("bt_files:${id}".clone(), std.json.encode(info.files.clone()))?; () } catch { _ => () }
         let tdir = std.path.join(motrix.core.paths.home(), "bt".clone())
         let _ = motrix.core.paths.ensure_dir(tdir.clone())
         let tpath = std.path.join(tdir, "${id}.torrent".clone())
@@ -649,6 +650,21 @@ pub fn files_of(s: motrix.core.settings.Settings, id: str) -> Vec<FileInfo> need
     let task = match find_task(id) {
         .Some(t) => t,
         .None => return out,
+    }
+    if is_bt_task(task.clone()) {
+        let raw = try { motrix.core.db.kv_get("bt_files:${task.id}")? } catch { _ => Option.None<str> } ?? ""
+        if raw.trim().len() == 0 { return out }
+        let files = try { std.json.decode<Vec<motrix.core.torrent.TorrentFileEntry>>(raw)? } catch { _ => return out }
+        let done = task.status == "completed"
+        for f in files {
+            out.push(FileInfo {
+                path: f.path.clone(),
+                length: f.size,
+                completedLength: if done { f.size } else { 0 },
+                selected: true,
+            })
+        }
+        return out
     }
     let e = motrix.core.aria2.engine_for(s)
     let rep = motrix.core.aria2.call(e, "aria2.getFiles", "[${motrix.core.util.json_str(task.gid.clone())}]")
@@ -796,6 +812,7 @@ pub fn pause_all(s: motrix.core.settings.Settings) -> bool needs { http.Client, 
     let all = try { motrix.core.db.list_tasks()? } catch { _ => Vec.new<motrix.core.db.Task>() }
     for task in move all {
         if task.status == "downloading" || task.status == "queued" || task.status == "seeding" {
+            if is_bt_task(task.clone()) { set_bt_ctl(task.id.clone(), "pause".clone()) }
             let updated = motrix.core.db.Task { status: "paused".clone(), downloadSpeed: 0, uploadSpeed: 0, updatedAt: motrix.core.util.now_ms(), ..task }
             let _ = try { motrix.core.db.save_task(updated)? } catch { _ => () }
         }
@@ -810,6 +827,7 @@ pub fn resume_all(s: motrix.core.settings.Settings) -> bool needs { http.Client,
     let all = try { motrix.core.db.list_tasks()? } catch { _ => Vec.new<motrix.core.db.Task>() }
     for task in move all {
         if task.status == "paused" {
+            if is_bt_task(task.clone()) { set_bt_ctl(task.id.clone(), "resume".clone()) }
             let updated = motrix.core.db.Task { status: "queued".clone(), updatedAt: motrix.core.util.now_ms(), ..task }
             let _ = try { motrix.core.db.save_task(updated)? } catch { _ => () }
         }
@@ -823,9 +841,16 @@ pub fn stats(s: motrix.core.settings.Settings, tasks: Vec<motrix.core.db.Task>) 
         totalDownloaded: 0, totalUploaded: 0, downloading: 0, seeding: 0, completed: 0,
         error: 0, paused: 0, queued: 0, taskCount: tasks.len(),
     }
+    let bt_down: u64 = 0
+    let bt_up: u64 = 0
+    let bt_active: u64 = 0
     for task in tasks {
         mut_stats.totalDownloaded = mut_stats.totalDownloaded + task.downloadedBytes
-        let _ = task.uploadSpeed
+        if task.kind == "bt" || task.kind == "magnet" {
+            bt_down += task.downloadSpeed
+            bt_up += task.uploadSpeed
+            if task.status == "downloading" || task.status == "seeding" { bt_active += 1 }
+        }
         match task.status {
             "downloading" => mut_stats.downloading = mut_stats.downloading + 1,
             "seeding" => mut_stats.seeding = mut_stats.seeding + 1,
@@ -849,6 +874,9 @@ pub fn stats(s: motrix.core.settings.Settings, tasks: Vec<motrix.core.db.Task>) 
             .None => {}
         }
     }
+    mut_stats.downloadSpeed = mut_stats.downloadSpeed + bt_down
+    mut_stats.uploadSpeed = mut_stats.uploadSpeed + bt_up
+    mut_stats.active = mut_stats.active + bt_active
     mut_stats
 }
 

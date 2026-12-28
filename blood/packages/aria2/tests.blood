@@ -211,3 +211,21 @@ test "session file round-trip" {
         std.sync.Shared.release_mutex(move state)
     }
 }
+
+test "checksum, hooks, cookies and conditional-get options parse" {
+    let o = aria2.options.Options {}
+    assert aria2.options.apply(mut o, "checksum".clone(), "sha-256=abc".clone())
+    assert o.checksum == "sha-256=abc"
+    assert aria2.options.apply(mut o, "conditional-get".clone(), "true".clone())
+    assert o.conditional_get
+    assert aria2.options.apply(mut o, "load-cookies".clone(), "/tmp/cookies.txt".clone())
+    assert o.load_cookies == "/tmp/cookies.txt"
+    assert aria2.options.apply(mut o, "save-cookies".clone(), "/tmp/out.txt".clone())
+    assert o.save_cookies == "/tmp/out.txt"
+    assert aria2.options.apply(mut o, "on-download-complete".clone(), "echo done".clone())
+    assert o.on_download_complete == "echo done"
+    assert aria2.options.apply(mut o, "on-download-error".clone(), "echo err".clone())
+    assert o.on_download_error == "echo err"
+    assert aria2.options.apply(mut o, "on-download-start".clone(), "echo start".clone())
+    assert o.on_download_start == "echo start"
+}

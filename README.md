@@ -56,7 +56,10 @@ upstream does), and BitTorrent uses
 - **Checksum verification and download hooks** — the Blood aria2 engine verifies
   `--checksum=sha-256=…`/`sha-1=…` and runs `--on-download-start`,
   `--on-download-complete` and `--on-download-error` shells with aria2's
-  `$1/$2/$3` arguments. The JSON-RPC surface also includes `aria2.getUris`,
+  `$1/$2/$3` arguments. The engine also supports `--conditional-get`
+  (skips a download when the `<name>.lastmod` marker matches the server's
+  `Last-Modified`) and `--load-cookies` / `--save-cookies` (Netscape cookie
+  files). The JSON-RPC surface also includes `aria2.getUris`,
   `aria2.getServers`, `aria2.getPeers`, `aria2.changeUri`,
   `aria2.purgeDownloadResult` and explicit unsupported errors for
   `aria2.addTorrent`/`aria2.addMetalink`.
@@ -233,8 +236,8 @@ README.upstream.md          original Motrix README (v2.7.2)
 
 `tests/integration.sh` builds the binaries and exercises the port end to end
 (HTTP fixture server, Blood `aria2c` JSON-RPC conformance, checksum rejection,
-torrent creation, a local btorrent seeder → `motrix-bt` transfer with SHA-256
-check, and the HTTP API):
+cookies + conditional-get, torrent creation, a local btorrent seeder →
+`motrix-bt` transfer with SHA-256 check, and the HTTP API):
 
 ```bash
 blood pkg fetch            # once, inside blood/
@@ -248,9 +251,9 @@ Clang 21):
 
 - `blood pkg fetch` — 8 verified dependencies
 - `blood check` — ok
-- `blood test` — 41/41 passing (core, 9 headless BloodUI, aria2 rewrite)
-- `tests/integration.sh` — all 6 groups pass (CLI, RPC protocol, checksum,
-  torrent creator, BitTorrent transfer, HTTP API)
+- `blood test` — 42/42 passing (core, 9 headless BloodUI, aria2 rewrite)
+- `tests/integration.sh` — all 7 groups pass (CLI, RPC protocol, checksum,
+  cookies/conditional-get, torrent creator, BitTorrent transfer, HTTP API)
 - `blood build motrix.cli.main` — builds the `motrix` binary
 - `blood build motrix.ui.main` — builds the `motrix-ui` desktop binary
 - Real E2E: local fixture server → `motrix add` → download completes

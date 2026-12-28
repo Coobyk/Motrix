@@ -235,6 +235,7 @@ test "task detail panel, search and plugin search flow" {
     }]
     let detail = cx.render_window(id, motrix.ui.view.view(state.clone()))?
     assert hitboxes_has(detail, "detail-close")
+    assert hitboxes_has(detail, "act:open:task-1")
     let detail_text = frame_text(detail)
     assert detail_text.contains("ubuntu.iso") && detail_text.contains("Files (1)")
     state.detail_id = "".clone()
@@ -249,4 +250,11 @@ test "task detail panel, search and plugin search flow" {
     state.search = "zzz".clone()
     let empty = cx.render_window(id, motrix.ui.view.view(state.clone()))?
     assert frame_text(empty).contains("No downloads yet")
+    state.search = "".clone()
+    assert motrix.ui.state.apply_click(mut state, "sort-cycle")
+    assert state.sort == "status"
+    assert motrix.ui.state.apply_click(mut state, "sort-cycle")
+    assert state.sort == "progress"
+    assert motrix.ui.state.apply_click(mut state, "sort-cycle")
+    assert state.sort == "name"
 }

@@ -50,6 +50,20 @@ fn tr(state: motrix.ui.state.UiState, key: str) -> str {
     motrix.core.i18n.t(state.lang.clone(), key.clone())
 }
 
+fn tr_lang(lang: str, key: str) -> str {
+    motrix.core.i18n.t(lang.clone(), key.clone())
+}
+
+fn status_label(lang: str, status: str) -> str {
+    if status == "downloading" { return tr_lang(lang.clone(), "status.downloading".clone()) }
+    if status == "seeding" { return tr_lang(lang.clone(), "status.seeding".clone()) }
+    if status == "paused" { return tr_lang(lang.clone(), "status.paused".clone()) }
+    if status == "completed" { return tr_lang(lang.clone(), "status.completed".clone()) }
+    if status == "error" { return tr_lang(lang.clone(), "status.error".clone()) }
+    if status == "queued" { return tr_lang(lang.clone(), "status.queued".clone()) }
+    motrix.ui.state.owned(status)
+}
+
 fn t(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
     bloodui.text(s.clone()).font_size(bloodui.px(size)).text_color(color)
 }
@@ -121,18 +135,18 @@ fn sidebar(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(btn(if state.dark { "Light theme".clone() } else { "Dark theme".clone() }, "theme-toggle".clone(), p, false))
 }
 
-fn task_row(task: motrix.core.db.Task, p: Palette) -> bloodui.Div {
+fn task_row(task: motrix.core.db.Task, lang: str, p: Palette) -> bloodui.Div {
     let (fg, bg) = status_style(task.status.clone(), p)
     let size = motrix.core.util.format_bytes(task.totalBytes.to_i64())
     let speed = motrix.core.util.format_speed(task.downloadSpeed.to_i64())
     let eta = motrix.core.util.format_eta(task.etaSeconds.to_i64())
     let meta = "${size} · ${speed} · ETA ${eta}"
     let (act_label, act_id) = if task.status == "downloading" || task.status == "queued" || task.status == "seeding" {
-        ("Pause".clone(), "act:pause:${task.id}")
+        (tr_lang(lang.clone(), "btn.pause".clone()), "act:pause:${task.id}")
     } else if task.status == "paused" {
-        ("Resume".clone(), "act:resume:${task.id}")
+        (tr_lang(lang.clone(), "btn.resume".clone()), "act:resume:${task.id}")
     } else if task.status == "error" {
-        ("Retry".clone(), "act:retry:${task.id}")
+        (tr_lang(lang.clone(), "btn.retry".clone()), "act:retry:${task.id}")
     } else {
         ("".clone(), "".clone())
     }
@@ -146,10 +160,10 @@ fn task_row(task: motrix.core.db.Task, p: Palette) -> bloodui.Div {
             .child(t(task.name.clone(), 14.0, p.text))
             .child(progress_bar(task.progress.to_f32(), p))
             .child(t(meta, 11.0, p.muted)))
-        .child(pill(task.status.clone(), fg, bg))
+        .child(pill(status_label(lang.clone(), task.status.clone()), fg, bg))
         .child(action)
         .child(btn("Details".clone(), "act:detail:${task.id}".clone(), p, false))
-        .child(btn("Remove".clone(), "act:remove:${task.id}".clone(), p, false))
+        .child(btn(tr_lang(lang.clone(), "btn.remove".clone()), "act:remove:${task.id}".clone(), p, false))
 }
 
 fn empty_state(text: str, p: Palette) -> bloodui.Div {
@@ -168,6 +182,30 @@ fn filtered_tasks(state: motrix.ui.state.UiState) -> Vec<motrix.core.db.Task> {
             || (state.filter == "error" && task.status == "error")
         let matches = needle.len() == 0 || std.text.lower(task.name.clone()).contains(needle.clone())
         if keep && matches { out.push(move task) }
+    }
+    sort_tasks(out, state.sort.clone())
+}
+
+fn task_before(a: motrix.core.db.Task, b: motrix.core.db.Task, mode: str) -> bool {
+    if mode == "status" { return a.status < b.status }
+    if mode == "progress" { return a.progress > b.progress }
+    std.text.lower(a.name.clone()) < std.text.lower(b.name.clone())
+}
+
+fn sort_tasks(items: Vec<motrix.core.db.Task>, mode: str) -> Vec<motrix.core.db.Task> {
+    let out = Vec.new<motrix.core.db.Task>()
+    for item in items {
+        let inserted = false
+        let next = Vec.new<motrix.core.db.Task>()
+        for existing in out {
+            if !inserted && task_before(item.clone(), existing.clone(), mode.clone()) {
+                next.push(item.clone())
+                inserted = true
+            }
+            next.push(existing.clone())
+        }
+        if !inserted { next.push(item.clone()) }
+        out = next
     }
     out
 }
@@ -229,7 +267,7 @@ fn dashboard_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let mut_list = bloodui.div().flex_col().gap(8.0)
     let shown = 0u64
     for task in state.tasks.clone() {
-        if shown < 5 { mut_list = mut_list.child(task_row(task, p)) }
+        if shown < 5 { mut_list = mut_list.child(task_row(task, state.lang.clone(), p)) }
         shown = shown + 1
     }
     let recent = if shown == 0 { empty_state("No downloads yet".clone(), p) } else { mut_list }
@@ -244,15 +282,16 @@ fn filter_btn(label: str, value: str, state: motrix.ui.state.UiState, p: Palette
 
 fn downloads_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let toolbar = bloodui.div().flex_row().gap(8.0).items_center()
-        .child(filter_btn("All".clone(), "all".clone(), state.clone(), p))
-        .child(filter_btn("Active".clone(), "active".clone(), state.clone(), p))
-        .child(filter_btn("Completed".clone(), "completed".clone(), state.clone(), p))
-        .child(filter_btn("Error".clone(), "error".clone(), state.clone(), p))
+        .child(filter_btn(tr(state.clone(), "filter.all".clone()), "all".clone(), state.clone(), p))
+        .child(filter_btn(tr(state.clone(), "filter.active".clone()), "active".clone(), state.clone(), p))
+        .child(filter_btn(tr(state.clone(), "filter.completed".clone()), "completed".clone(), state.clone(), p))
+        .child(filter_btn(tr(state.clone(), "filter.error".clone()), "error".clone(), state.clone(), p))
         .child(bloodui.div().flex_1())
         .child(btn(if state.search.len() > 0 { "Search: ${state.search}".clone() } else { "Search".clone() }, "search-open".clone(), p, state.edit_key == "search"))
-        .child(btn("Pause all".clone(), "act:pause-all".clone(), p, false))
-        .child(btn("Resume all".clone(), "act:resume-all".clone(), p, false))
-        .child(btn("Clear completed".clone(), "act:clear".clone(), p, false))
+        .child(btn("Sort: ${state.sort}".clone(), "sort-cycle".clone(), p, false))
+        .child(btn(tr(state.clone(), "btn.pauseAll".clone()), "act:pause-all".clone(), p, false))
+        .child(btn(tr(state.clone(), "btn.resumeAll".clone()), "act:resume-all".clone(), p, false))
+        .child(btn(tr(state.clone(), "btn.clearCompleted".clone()), "act:clear".clone(), p, false))
     let list = filtered_tasks(state.clone())
     let row_h = 78.0
     let first = (state.scroll / row_h).floor().to_u64()
@@ -261,7 +300,7 @@ fn downloads_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let i: u64 = first
     while i < list.len() && shown < 8 {
         let task = list[i].clone()
-        mut_list = mut_list.child(task_row(task, p))
+        mut_list = mut_list.child(task_row(task, state.lang.clone(), p))
         shown = shown + 1
         i = i + 1
     }
@@ -435,12 +474,12 @@ fn add_dialog(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
 
 fn header(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let title = match state.view {
-        .Dashboard => "Dashboard".clone(),
-        .Downloads => "Downloads".clone(),
-        .Trackers => "Trackers".clone(),
-        .Notifications => "Notifications".clone(),
-        .Plugins => "Plugins".clone(),
-        .Settings => "Settings".clone(),
+        .Dashboard => tr(state.clone(), "nav.dashboard".clone()),
+        .Downloads => tr(state.clone(), "nav.downloads".clone()),
+        .Trackers => tr(state.clone(), "nav.trackers".clone()),
+        .Notifications => tr(state.clone(), "nav.notifications".clone()),
+        .Plugins => tr(state.clone(), "nav.plugins".clone()),
+        .Settings => tr(state.clone(), "nav.settings".clone()),
     }
     let msg = if state.message.len() > 0 {
         bloodui.div().id(bloodui.ElementId.new("dismiss-message".clone())).cursor_pointer()
@@ -487,6 +526,7 @@ fn detail_panel(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
             }
             body = body.child(files_box)
             body = body.child(bloodui.div().flex_row().gap(8.0).justify_end()
+                .child(btn("Open folder".clone(), "act:open:${task.id}".clone(), p, false))
                 .child(btn("Close".clone(), "detail-close".clone(), p, true)))
         }
         .None => {
