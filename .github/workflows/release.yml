@@ -41,6 +41,35 @@ jobs:
           curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.24
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      - name: Install GUI build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev \
+            mesa-vulkan-drivers
+          if ! command -v clang-19 >/dev/null 2>&1; then
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/llvm.gpg
+            echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+            sudo apt-get update
+            sudo apt-get install -y clang-19
+          fi
+
+      - name: Install wgpu-native
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/wgpu-native"
+          curl -fsSL -o /tmp/wgpu.zip https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          unzip -q /tmp/wgpu.zip -d "$HOME/.local/wgpu-native"
+          cat > "$HOME/wgpu-cc" <<'EOF'
+          #!/bin/sh
+          prefix="$HOME/.local/wgpu-native"
+          exec clang-19 -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" -L"$prefix/lib" -Wl,-rpath,'$ORIGIN' -Wl,-rpath,"$prefix/lib" "$@"
+          EOF
+          chmod +x "$HOME/wgpu-cc"
+          echo "BLOOD_CC=$HOME/wgpu-cc" >> "$GITHUB_ENV"
+
       - name: Fetch packages
         working-directory: blood
         run: blood pkg fetch
@@ -69,6 +98,7 @@ jobs:
           cp blood/build/motrix-bt dist/motrix-linux-x86_64/motrix-bt
           cp blood/build/motrix-bt-seed dist/motrix-linux-x86_64/motrix-bt-seed
           cp blood/build/motrix-ui dist/motrix-linux-x86_64/motrix-ui
+          cp "$HOME/.local/wgpu-native/lib/libwgpu_native.so" dist/motrix-linux-x86_64/libwgpu_native.so
           cp README.md dist/motrix-linux-x86_64/README.md
           (cd dist && tar -czf motrix-linux-x86_64.tar.gz motrix-linux-x86_64 && sha256sum motrix-linux-x86_64.tar.gz > motrix-linux-x86_64.tar.gz.sha256)
 
