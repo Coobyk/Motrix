@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# End-to-end integration checks for the Motrix Blood port.
+# Requires: blood (0.0.24), clang/lld, python3, curl.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BLOOD_DIR="$ROOT/blood"
+DIST="${DIST:-$ROOT/build}"
+HTTP_PORT="${HTTP_PORT:-18290}"
+RPC_PORT="${RPC_PORT:-18291}"
+API_PORT="${API_PORT:-18292}"
+
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+  mkdir -p "$DIST"
+  (cd "$BLOOD_DIR" && \
+    blood build aria2.cli.main -o "$DIST/aria2c" && \
+    blood build motrix.cli.main -o "$DIST/motrix" && \
+    blood build motrix.cli.bt.main -o "$DIST/motrix-bt" && \
+    blood build motrix.cli.bt_seed.main -o "$DIST/motrix-bt-seed")
+fi
+
+TMP="$(mktemp -d)"
+kill_stale() {
+  python3 - "$DIST" <<'KPY' 2>/dev/null || true
+import os, signal, subprocess, sys
+prefix = sys.argv[1]
+out = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout
+for line in out.splitlines():
+    parts = line.strip().split(None, 1)
+    if len(parts) != 2:
+        continue
+    pid, args = parts
+    if args.startswith(prefix) and ("aria2c" in args or "motrix-bt" in args):
+        try:
+            os.kill(int(pid), signal.SIGKILL)
+        except Exception:
+            pass
+KPY
+}
+cleanup() {
+  set +e
+  for pid in "${SEED_PID:-}" "${ARIA_PID:-}" "${HTTP_PID:-}" "${API_PID:-}"; do
+    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; fi
+  done
+  kill_stale
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+kill_stale
+
+export MOTRIX_HOME="$TMP/home"
+mkdir -p "$TMP/www" "$TMP/dl" "$TMP/rpc" "$TMP/seed" "$TMP/btout"
+head -c 1048576 /dev/urandom > "$TMP/www/data.bin"
+sha_src=$(sha256sum "$TMP/www/data.bin" | awk '{print $1}')
+
+(cd "$TMP/www" && exec python3 -m http.server "$HTTP_PORT" >/dev/null 2>&1) &
+HTTP_PID=$!
+sleep 0.5
+URL="http://127.0.0.1:$HTTP_PORT/data.bin"
+
+wait_task_status() {
+  local name="$1"
+  for _ in $(seq 1 80); do
+    "$DIST/motrix" list --json > "$TMP/list.json"
+    st=$(python3 - "$TMP/list.json" "$name" <<'PY'
+import json,sys
+data=json.load(open(sys.argv[1]))
+for t in data:
+    if t["name"] == sys.argv[2]:
+        print(t["status"]); sys.exit(0)
+print("missing")
+PY
+)
+    if [ "$st" = "completed" ] || [ "$st" = "error" ]; then echo "$st"; return 0; fi
+    sleep 0.4
+  done
+  echo "timeout"
+}
+
+echo "[1] CLI HTTP download via the Blood aria2c engine"
+"$DIST/motrix" add "$URL" --dir "$TMP/dl" >/dev/null
+st=$(wait_task_status "data.bin")
+[ "$st" = "completed" ] || { echo "download failed: $st"; exit 1; }
+sha_dl=$(sha256sum "$TMP/dl/data.bin" | awk '{print $1}')
+[ "$sha_src" = "$sha_dl" ] || { echo "checksum mismatch"; exit 1; }
+engine=$(ps -eo args | grep '/aria2c ' | grep -v grep | head -1 || true)
+echo "  ok (engine: $(echo "$engine" | awk '{print $1}'))"
+
+echo "[2] CLI task actions (pause / resume / remove)"
+"$DIST/motrix" add "$URL" --dir "$TMP/dl2" --pause >/dev/null
+id=$("$DIST/motrix" list --json | python3 -c 'import sys,json; d=json.load(sys.stdin); print([t["id"] for t in d if t["status"]=="paused"][0])')
+"$DIST/motrix" resume "$id" >/dev/null
+"$DIST/motrix" remove "$id" >/dev/null
+"$DIST/motrix" list --json | python3 -c 'import sys,json; d=json.load(sys.stdin); assert not any(t["id"]=="'"$id"'" for t in d)'
+echo "  ok"
+
+echo "[3] aria2 JSON-RPC protocol conformance"
+"$DIST/aria2c" --enable-rpc --rpc-listen-port="$RPC_PORT" --rpc-secret=secret --quiet >"$TMP/aria2.log" 2>&1 &
+ARIA_PID=$!
+sleep 0.8
+rpc() {
+  local method="$1"
+  local params="${2:-}"
+  if [ -z "$params" ]; then
+    curl -s -X POST "http://127.0.0.1:$RPC_PORT/jsonrpc" -H 'content-type: application/json' \
+      -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":[\"token:secret\"]}"
+  else
+    curl -s -X POST "http://127.0.0.1:$RPC_PORT/jsonrpc" -H 'content-type: application/json' \
+      -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":[\"token:secret\", $params]}"
+  fi
+}
+rpc "system.listMethods" "" | grep -q '"aria2.getUris"' || { echo "listMethods missing getUris"; exit 1; }
+gid=$(rpc "aria2.addUri" "[\"$URL\"], {\"dir\":\"$TMP/rpc\"}" | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"])')
+for _ in $(seq 1 80); do
+  st=$(rpc "aria2.tellStatus" "\"$gid\"" | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"]["status"])')
+  [ "$st" = "complete" ] && break
+  sleep 0.3
+done
+[ "$st" = "complete" ] || { echo "rpc download failed: $st"; exit 1; }
+rpc "aria2.getFiles" "\"$gid\"" | grep -q 'completedLength' || { echo "getFiles failed"; exit 1; }
+rpc "aria2.getUris" "\"$gid\"" | grep -q 'used' || { echo "getUris failed"; exit 1; }
+rpc "aria2.getServers" "\"$gid\"" | grep -q 'currentUri' || { echo "getServers failed"; exit 1; }
+rpc "aria2.getPeers" "\"$gid\"" | grep -q '\[\]' || { echo "getPeers failed"; exit 1; }
+rpc "aria2.getOption" "\"$gid\"" | grep -q 'dir' || { echo "getOption failed"; exit 1; }
+rpc "aria2.getGlobalOption" "" | grep -q 'max-concurrent-downloads' || { echo "getGlobalOption failed"; exit 1; }
+rpc "aria2.getGlobalStat" "" | grep -q 'numActive' || { echo "getGlobalStat failed"; exit 1; }
+rpc "aria2.getVersion" "" | grep -q '1.37.0' || { echo "getVersion failed"; exit 1; }
+rpc "aria2.getSessionInfo" "" | grep -q 'sessionId' || { echo "getSessionInfo failed"; exit 1; }
+rpc "aria2.saveSession" "" | grep -q 'OK' || { echo "saveSession failed"; exit 1; }
+rpc "aria2.changeGlobalOption" "[{\"max-overall-download-limit\":\"0\"}]" | grep -q 'OK' || { echo "changeGlobalOption failed"; exit 1; }
+rpc "system.multicall" "[{\"methodName\":\"aria2.getVersion\",\"params\":[]}]" | grep -q '1.37.0' || { echo "multicall failed"; exit 1; }
+
+gid2=$(rpc "aria2.addUri" "[\"$URL\"], {\"dir\":\"$TMP/rpc2\", \"checksum\":\"sha-256=0000000000000000000000000000000000000000000000000000000000000000\"}" | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"])')
+for _ in $(seq 1 80); do
+  st2=$(rpc "aria2.tellStatus" "\"$gid2\"" | python3 -c 'import sys,json; d=json.load(sys.stdin)["result"]; print(d["status"]+":"+d.get("errorCode","0"))')
+  case "$st2" in error:32) break;; esac
+  sleep 0.3
+done
+[ "$st2" = "error:32" ] || { echo "checksum verification failed: $st2"; exit 1; }
+echo "  ok"
+
+echo "[4] torrent creator (btorrent)"
+mkdir -p "$TMP/src/sub"
+echo hello > "$TMP/src/a.txt"
+echo world > "$TMP/src/sub/b.txt"
+"$DIST/motrix" torrent-create "$TMP/src" --output "$TMP/src.torrent" --announce udp://tracker.example:80/announce >/dev/null
+python3 - "$TMP/src.torrent" <<'PY'
+import sys
+data=open(sys.argv[1],'rb').read()
+assert data.startswith(b'd') and b'4:info' in data and b'8:announce' in data and b'4:name' in data
+print('  torrent bytes:', len(data))
+PY
+
+echo "[5] BitTorrent transfer (btorrent seeder -> motrix-bt worker)"
+"$DIST/motrix-bt-seed" "$TMP/www/data.bin" "$TMP/seed" "$TMP/seed.torrent" > "$TMP/seed.log" 2>&1 &
+SEED_PID=$!
+for _ in $(seq 1 60); do grep -q '^PORT ' "$TMP/seed.log" 2>/dev/null && break; sleep 0.25; done
+btport=$(grep '^PORT ' "$TMP/seed.log" | awk '{print $2}')
+[ -n "$btport" ] || { echo "seeder did not start"; cat "$TMP/seed.log"; exit 1; }
+MOTRIX_BT_PEERS="127.0.0.1:$btport" "$DIST/motrix" add --torrent "$TMP/seed.torrent" --dir "$TMP/btout" >/dev/null
+bt_status=""
+for _ in $(seq 1 100); do
+  "$DIST/motrix" list --json > "$TMP/btlist.json"
+  bt_status=$(python3 -c 'import json; d=json.load(open("'"$TMP/btlist.json"'")); print([t["status"] for t in d if t["kind"]=="bt"][0] if any(t["kind"]=="bt" for t in d) else "missing")')
+  [ "$bt_status" = "completed" ] && break
+  [ "$bt_status" = "error" ] && break
+  sleep 0.4
+done
+if [ "$bt_status" != "completed" ]; then
+  echo "bt transfer failed: $bt_status"
+  tail -5 "$TMP/home/logs"/bt-*.log 2>/dev/null || true
+  exit 1
+fi
+sha_bt=$(sha256sum "$TMP/btout/data.bin" | awk '{print $1}')
+[ "$sha_src" = "$sha_bt" ] || { echo "bt checksum mismatch"; exit 1; }
+echo "  ok"
+
+echo "[6] HTTP API"
+"$DIST/motrix" serve --port "$API_PORT" >"$TMP/serve.log" 2>&1 &
+API_PID=$!
+sleep 1.2
+for path in /api/health /api/stats /api/tasks /api/settings /api/plugins /api/desktop /api/i18n/en; do
+  code=$(curl -s -o "$TMP/api.out" -w '%{http_code}' "http://127.0.0.1:$API_PORT$path")
+  [ "$code" = "200" ] || { echo "GET $path -> $code"; exit 1; }
+done
+curl -s "http://127.0.0.1:$API_PORT/api/health" | grep -q '"ok":true' || { echo "health failed"; exit 1; }
+kill "$API_PID" 2>/dev/null || true
+unset API_PID
+
+echo "integration ok"

@@ -69,6 +69,9 @@ pub fn merge_options(base: aria2.options.Options, patch: aria2.options.Options) 
     o.http_user = patch.http_user.clone()
     o.http_passwd = patch.http_passwd.clone()
     o.checksum = patch.checksum.clone()
+    o.on_download_start = patch.on_download_start.clone()
+    o.on_download_complete = patch.on_download_complete.clone()
+    o.on_download_error = patch.on_download_error.clone()
     o
 }
 
@@ -222,6 +225,47 @@ pub fn unpause_all(state: std.sync.Shared<std.sync.Mutex<Manager>>) needs { std.
 
 pub fn mark_removed(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> bool needs { std.sys.Clock } {
     std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool { mutate_by_gid(mut m, gid, "remove", 0, "") })
+}
+
+pub fn add_uris(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str, urls: Vec<str>) -> u64 {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> u64 {
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return 0
+            if t.gid == gid {
+                let updated = t.clone()
+                let added: u64 = 0
+                for u in urls {
+                    let x = u.trim()
+                    if valid_url(x) && !updated.urls.contains(aria2.util.owned(x)) {
+                        updated.urls.push(aria2.util.owned(x))
+                        added += 1
+                    }
+                }
+                let slice = m.tasks.items.slice_mut(i, i + 1)
+                slice[0] = updated
+                return added
+            }
+            i = i + 1
+        }
+        0
+    })
+}
+
+pub fn purge_stopped(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> u64 {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> u64 {
+        let kept = Vec.new<aria2.task.Task>()
+        let removed: u64 = 0
+        for t in m.tasks {
+            if t.status == "complete" || t.status == "error" || t.status == "removed" {
+                removed += 1
+            } else {
+                kept.push(t.clone())
+            }
+        }
+        m.tasks = kept
+        removed
+    })
 }
 
 pub fn remove_result(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> bool needs { std.sys.Clock } {

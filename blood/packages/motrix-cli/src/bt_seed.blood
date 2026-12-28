@@ -1,0 +1,67 @@
+namespace motrix.cli.bt_seed
+
+fn err_out(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+fn quiet() -> btorrent.Config {
+    btorrent.Config { settings: btorrent.Settings { listen_interfaces: "127.0.0.1:0", enable_dht: false, enable_lsd: false, enable_upnp: false, enable_natpmp: false } }
+}
+
+pub fn main() -> u8 fails { sql.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, btorrent.device.System, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        let args = std.os.args()
+        if args.len() < 2 {
+            err_out("usage: motrix-bt-seed <file-or-dir> <seed-folder> [out.torrent]")
+            return 2
+        }
+        let file = motrix.core.util.owned(args.get_view(0) ?? "")
+        let folder = motrix.core.util.owned(args.get_view(1) ?? "")
+        let out_torrent = if args.len() > 2 { motrix.core.util.owned(args.get_view(2) ?? "") } else { "${file}.torrent".clone() }
+        let made = try { btorrent.create_torrent(file.clone(), btorrent.CreateOptions {}, btorrent.CreateProgress.new())? } catch { btorrent.Error { message, .. } => {
+            err_out(motrix.core.util.owned(message))
+            return 1
+        } }
+        let bytes = try { made.write()? } catch { btorrent.Fault { message, .. } => {
+            err_out(motrix.core.util.owned(message))
+            return 1
+        } }
+        let _ = try { std.sys.Fs.write(out_torrent.clone(), bytes.clone())?; true } catch { _ => false }
+        let home = std.path.parent(file.clone()) ?? ".".clone()
+        let started = try { btorrent.start(quiet())? } catch { _ => {
+            err_out("could not start torrent session")
+            return 1
+        } }
+        let (session, lanes) = started
+        defer lanes.close()
+        scope {
+            let work = fork { lanes.run() }
+            defer work.join_ok()
+            defer session.stop()
+            let params = try { btorrent.AddTorrent.from_torrent(bytes.view_of(), home.clone())? } catch { _ => {
+                err_out("could not load torrent")
+                return 1
+            } }
+            let added = try { session.add(move params)? } catch { _ => {
+                err_out("could not add torrent")
+                return 1
+            } }
+            let torrent = added.torrent
+            let waited: u64 = 0
+            while session.listen_port() == 0 && waited < 100 {
+                for a in (try { session.wait_alerts(50_000_000)? } catch { _ => Vec.new<btorrent.Posted>() }) { let _ = a }
+                waited += 1
+            }
+            std.sys.Stdio.write_out(std.bytes.of_str("PORT ${session.listen_port()}\nTORRENT ${out_torrent}\n")) ?? ()
+            let _ = torrent
+            let running = true
+            while running {
+                for a in (try { session.wait_alerts(500_000_000)? } catch { _ => Vec.new<btorrent.Posted>() }) {
+                    let _ = a
+                }
+                let _ = try { session.status(torrent)?; () } catch { _ => () }
+            }
+        }
+        0
+    }
+}

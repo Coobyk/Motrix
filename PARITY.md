@@ -5,10 +5,12 @@
   branch is the Blood rewrite.
 - Port: the standalone Blood workspace in [`blood/`](blood/README.md).
 - Spec: [`spec/`](spec/README.md).
-- Verified: fresh Heaven sandbox (Ubuntu, `aria2c 1.37.0`, Blood 0.0.24,
-  Clang 21): `blood pkg fetch`, `blood check`, `blood test` (40/40, including
-  8 headless BloodUI tests), `blood build` for `motrix` and `motrix-ui`, plus a
-  real 2 MiB HTTP download with matching SHA-256 and the HTTP API responding.
+- Verified: fresh Heaven sandbox (Ubuntu, Blood 0.0.24, Clang 21):
+  `blood pkg fetch`, `blood check`, `blood test` (41/41), builds of `aria2c`,
+  `motrix`, `motrix-bt`, `motrix-bt-seed` and `motrix-ui`, and
+  `tests/integration.sh` (CLI download via the Blood aria2c engine, aria2
+  JSON-RPC conformance, checksum failure, torrent creator, local btorrent
+  seeder → `motrix-bt` transfer with matching SHA-256, HTTP API).
 
 Legend: **Port** — implemented and covered by tests / E2E · **Difference** —
 intentional or behaviourally equivalent variation · **Gap** — not ported.
@@ -36,7 +38,10 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | Notifications (in-app) | `notifications/*` | `db.blood` notifications, BloodUI Notifications view | Port (in-app only) | DB tests; UI render test |
 | CLI | `@motrix/cli` (separate repo) | `motrix-cli/src/main.blood` | Port (subset) | CLI commands E2E |
 | HTTP API | `src/server/http/*`, `routes/*` | `motrix-server/src/server.blood` | Port | curl E2E |
-| JSON-RPC (MDXP subset) | `@motrix/mdxp`, `src/server/index.ts` | `server.blood` `/rpc` | Difference (subset) | `query:getStats` E2E |
+| JSON-RPC (MDXP subset) | `@motrix/mdxp`, `src/server/index.ts` | `server.blood` `/rpc` | Port (subset) | `query:getStats` E2E |
+| aria2 JSON-RPC protocol | aria2 `rpc` | `aria2/src/rpc.blood` | Port (HTTP(S) task subset) | `tests/integration.sh` group 3 |
+| aria2 checksum / hooks | `--checksum`, `--on-download-*` | `aria2/src/engine.blood` | Port | integration checksum test; hook shell |
+| Integration suite | — | `tests/integration.sh` | Port | 6 groups passing in a Heaven sandbox |
 | Event stream | `/rpc/events` WS | `/api/events` snapshot | Difference | returns current snapshot; UI polls 1 Hz |
 | Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 7 headless BloodUI tests; screens in spec |
 | Engine restart | `engine-supervisor.ts` | `aria2.blood` `stop_engine`/`ensure_engine` | Port | `POST /api/engine/restart` |

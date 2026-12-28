@@ -20,6 +20,9 @@ pub struct UiState {
     pub edit_value: str = "",
     pub tracker_editing: bool = false,
     pub tracker_value: str = "",
+    pub search: str = "",
+    pub detail_id: str = "",
+    pub detail_files: Vec<motrix.core.tasks.FileInfo> = [],
     pub pending: Option<str> = .None,
     pub message: str = "",
     pub trackers: Vec<str> = [],
@@ -99,6 +102,26 @@ pub fn apply_click(mut state: UiState, name: str) -> bool {
         state.message = "".clone()
         return true
     }
+    if name.starts_with("act:detail:") {
+        state.detail_id = owned(name[11..name.len()])
+        state.detail_files = Vec.new<motrix.core.tasks.FileInfo>()
+        return true
+    }
+    if name == "detail-close" {
+        state.detail_id = "".clone()
+        return true
+    }
+    if name == "search-open" {
+        state.edit_key = "search".clone()
+        state.edit_value = state.search.clone()
+        return true
+    }
+    if name == "search-clear" {
+        state.search = "".clone()
+        state.edit_key = "".clone()
+        state.edit_value = "".clone()
+        return true
+    }
     if name == "tracker-open" {
         state.tracker_editing = true
         state.tracker_value = "".clone()
@@ -169,6 +192,12 @@ pub fn apply_key(mut state: UiState, key: str, ch: Option<str>) -> bool {
             return true
         }
         if state.edit_key.len() > 0 {
+            if state.edit_key == "search" {
+                state.search = state.edit_value.clone()
+                state.edit_key = "".clone()
+                state.edit_value = "".clone()
+                return true
+            }
             state.pending = Option.Some("set:${state.edit_key}=${state.edit_value}")
             state.edit_key = "".clone()
             state.edit_value = "".clone()

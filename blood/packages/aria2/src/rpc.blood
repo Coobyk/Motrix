@@ -180,7 +180,7 @@ pub fn dispatch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, b
         return RpcReply { body: ok_reply(id_text, "{\"version\":\"1.37.0\",\"enabledFeatures\":[\"HTTPS\",\"GZip\"]}"), shutdown: false }
     }
     if method == "system.listMethods" {
-        let names = "[\"aria2.addUri\",\"aria2.tellStatus\",\"aria2.tellActive\",\"aria2.tellWaiting\",\"aria2.tellStopped\",\"aria2.getFiles\",\"aria2.pause\",\"aria2.forcePause\",\"aria2.unpause\",\"aria2.pauseAll\",\"aria2.unpauseAll\",\"aria2.remove\",\"aria2.forceRemove\",\"aria2.removeDownloadResult\",\"aria2.getOption\",\"aria2.changeOption\",\"aria2.getGlobalOption\",\"aria2.changeGlobalOption\",\"aria2.getGlobalStat\",\"aria2.getVersion\",\"aria2.saveSession\",\"aria2.getSessionInfo\",\"aria2.shutdown\",\"aria2.forceShutdown\",\"system.listMethods\",\"system.multicall\"]"
+        let names = "[\"aria2.addUri\",\"aria2.addTorrent\",\"aria2.addMetalink\",\"aria2.tellStatus\",\"aria2.tellActive\",\"aria2.tellWaiting\",\"aria2.tellStopped\",\"aria2.getFiles\",\"aria2.getUris\",\"aria2.getServers\",\"aria2.getPeers\",\"aria2.changeUri\",\"aria2.pause\",\"aria2.forcePause\",\"aria2.unpause\",\"aria2.pauseAll\",\"aria2.unpauseAll\",\"aria2.remove\",\"aria2.forceRemove\",\"aria2.removeDownloadResult\",\"aria2.purgeDownloadResult\",\"aria2.getOption\",\"aria2.changeOption\",\"aria2.getGlobalOption\",\"aria2.changeGlobalOption\",\"aria2.getGlobalStat\",\"aria2.getVersion\",\"aria2.saveSession\",\"aria2.getSessionInfo\",\"aria2.shutdown\",\"aria2.forceShutdown\",\"system.listMethods\",\"system.multicall\"]"
         return RpcReply { body: ok_reply(id_text, names), shutdown: false }
     }
     if method == "aria2.addUri" {
@@ -224,6 +224,62 @@ pub fn dispatch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, b
         let keys = keys_opt(param_at(params, base + 2))
         let tasks = slice_tasks(aria2.manager.status_list(state, "stopped"), off, num)
         return RpcReply { body: ok_reply(id_text, aria2.task.tasks_json(tasks, keys)), shutdown: false }
+    }
+    if method == "aria2.addTorrent" {
+        return RpcReply { body: err_reply(id_text, -32000, "BitTorrent is not supported by the Blood aria2 engine; use Motrix's btorrent worker"), shutdown: false }
+    }
+    if method == "aria2.addMetalink" {
+        return RpcReply { body: err_reply(id_text, -32000, "Metalink is not supported by the Blood aria2 engine"), shutdown: false }
+    }
+    if method == "aria2.getUris" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        match aria2.manager.get(state, gid.clone()) {
+            .None => return gid_not_found(id_text, gid),
+            .Some(t) => {
+                let out = "["
+                let first = true
+                let i: u64 = 0
+                for u in t.urls {
+                    if !first { out.push(", ") }
+                    first = false
+                    let st = if i == 0 { "used" } else { "waiting" }
+                    out.push("{\"uri\": ${aria2.util.json_str(u)}, \"status\": \"$st\"}")
+                    i += 1
+                }
+                out.push("]")
+                return RpcReply { body: ok_reply(id_text, out), shutdown: false }
+            }
+        }
+    }
+    if method == "aria2.getServers" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        match aria2.manager.get(state, gid.clone()) {
+            .None => return gid_not_found(id_text, gid),
+            .Some(t) => {
+                let u = aria2.util.json_str(t.url.clone())
+                return RpcReply { body: ok_reply(id_text, "[{\"index\": \"1\", \"servers\": [{\"uri\": $u, \"currentUri\": $u, \"downloadSpeed\": \"0\"}]}]"), shutdown: false }
+            }
+        }
+    }
+    if method == "aria2.getPeers" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        if aria2.manager.get(state, gid.clone()) is .None { return gid_not_found(id_text, gid) }
+        return RpcReply { body: ok_reply(id_text, "[]"), shutdown: false }
+    }
+    if method == "aria2.changeUri" {
+        let gid = gid_param(params.clone(), base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        if aria2.manager.get(state, gid.clone()) is .None { return gid_not_found(id_text, gid) }
+        let added = string_array(param_at(params, base + 3))
+        let n = aria2.manager.add_uris(state, gid.clone(), added)
+        return RpcReply { body: ok_reply(id_text, "[0, $n]"), shutdown: false }
+    }
+    if method == "aria2.purgeDownloadResult" {
+        let _ = aria2.manager.purge_stopped(state)
+        return RpcReply { body: ok_reply(id_text, "\"OK\""), shutdown: false }
     }
     if method == "aria2.getFiles" {
         let gid = gid_param(params, base)
@@ -337,7 +393,19 @@ pub fn dispatch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, b
             let call = aria2.util.val_at(calls.clone(), i) ?? std.json.Value.Null
             let m = aria2.util.val_str(call.clone(), "methodName") ?? ""
             let p = match aria2.util.val_get(call, "params") { .Some(v) => v, .None => std.json.Value.parse("[]") ?? std.json.Value.Null }
-            let inner = "{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"method\":${aria2.util.json_str(m)},\"params\":${p.encode()}}"
+            let p_body = p.encode()
+            let p_trimmed = p_body.trim()
+            let p_params = if secret.len() > 0 && p_trimmed.len() >= 2 {
+                let inside = p_trimmed[1..p_trimmed.len() - 1].trim()
+                if inside.len() == 0 {
+                    "[${aria2.util.json_str("token:${secret}")}]".clone()
+                } else {
+                    "[${aria2.util.json_str("token:${secret}")}, $inside]".clone()
+                }
+            } else {
+                p_body.clone()
+            }
+            let inner = "{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"method\":${aria2.util.json_str(m)},\"params\":$p_params}"
             let r = dispatch(state, inner)
             if !first { out.push(", ") }
             first = false

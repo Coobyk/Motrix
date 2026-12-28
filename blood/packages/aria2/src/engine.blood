@@ -321,13 +321,57 @@ fn pick_free_name(dir: str, name: str, o: aria2.options.Options, resuming: bool)
     aria2.util.owned(name)
 }
 
+
+fn verify_checksum(o: aria2.options.Options, out_path: str) -> bool needs { std.sys.Fs } {
+    let c = o.checksum.trim()
+    if c.len() == 0 { return true }
+    let eq = match aria2.util.find_index(c, "=") { .Some(p) => p, .None => return true }
+    let algo = c[0..eq]
+    let want = c[eq + 1..c.len()]
+    let data = try { std.sys.Fs.read(out_path.clone())? } catch { _ => return false }
+    let got = if algo == "sha-256" { aria2.util.hex_encode(std.crypto.sha256(data.view_of())) }
+        else if algo == "sha-1" { aria2.util.hex_encode(std.crypto.sha1(data.view_of())) }
+        else { return true }
+    got == want
+}
+
+fn run_hook(o: aria2.options.Options, hook: str, gid: str, path: str) needs { std.sys.Process } {
+    if hook.trim().len() == 0 { return }
+    let script = "${hook} \"$$1\" \"$$2\" \"$$3\""
+    let sh = std.sys.command("sh".clone())
+    std.sys.arg(mut sh, "-c".clone())
+    std.sys.arg(mut sh, script)
+    std.sys.arg(mut sh, "--".clone())
+    std.sys.arg(mut sh, gid.clone())
+    std.sys.arg(mut sh, "1".clone())
+    std.sys.arg(mut sh, path.clone())
+    let _ = try { let _ = std.sys.Process.run(sh)?; () } catch { _ => () }
+}
+
+fn finish_ok(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, o: aria2.options.Options, gid: str, out_path: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if verify_checksum(o.clone(), out_path.clone()) {
+        let _ = aria2.control.delete_control(out_path.clone())
+        aria2.manager.set_status(state, gid.clone(), "complete".clone(), 0, "")
+        run_hook(o, o.on_download_complete.clone(), gid, out_path)
+    } else {
+        aria2.manager.set_status(state, gid.clone(), "error".clone(), 32, "Checksum error")
+        run_hook(o, o.on_download_error.clone(), gid, out_path)
+    }
+}
+
+fn finish_err(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, o: aria2.options.Options, gid: str, out_path: str, code: i64, msg: str) needs { std.sys.Process, std.sys.Clock } {
+    aria2.manager.set_status(state, gid.clone(), "error".clone(), code, msg)
+    run_hook(o, o.on_download_error.clone(), gid, out_path)
+}
+
 pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, task: aria2.task.Task) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
     let gid = task.gid.clone()
     let o = task.options.clone()
+    run_hook(o.clone(), o.on_download_start.clone(), gid.clone(), task.url.clone())
     let _ = aria2.util.ensure_dir(o.dir.clone())
     let p = probe(task.url.clone(), o.clone())
     if p.status == 404 || p.status == 403 || p.status == 401 || p.status == 410 {
-        aria2.manager.set_status(state, gid, "error".clone(), 3, "HTTP ${p.status}")
+        finish_err(state, o.clone(), gid.clone(), "".clone(), 3, "HTTP ${p.status}")
         return
     }
     let total = p.total
@@ -359,10 +403,10 @@ pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, t
             let _ = aria2.manager.set_resolved(state, gid, name.clone(), 0, Vec.new<aria2.task.Segment>(), p.url.clone())
             let r = single_stream(out_path.clone(), p.url.clone(), o.clone(), 0)
             if r.ok {
-                aria2.manager.update_progress(state, gid, r.bytes, 0, 1)
-                aria2.manager.set_status(state, gid, "complete".clone(), 0, "")
+                aria2.manager.update_progress(state, gid.clone(), r.bytes, 0, 1)
+                finish_ok(state, o.clone(), gid.clone(), out_path.clone())
             } else {
-                aria2.manager.set_status(state, gid, "error".clone(), r.error_code, r.message)
+                finish_err(state, o.clone(), gid.clone(), out_path.clone(), r.error_code, r.message)
             }
             return
         }
@@ -439,11 +483,10 @@ pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, t
             if e == "range-ignored" {
                 let r = single_stream(out_path.clone(), p.url.clone(), o.clone(), total)
                 if r.ok {
-                    aria2.manager.update_progress(state, gid, r.bytes, 0, 1)
-                    let _ = aria2.control.delete_control(out_path.clone())
-                    aria2.manager.set_status(state, gid, "complete".clone(), 0, "")
+                    aria2.manager.update_progress(state, gid.clone(), r.bytes, 0, 1)
+                    finish_ok(state, o.clone(), gid.clone(), out_path.clone())
                 } else {
-                    aria2.manager.set_status(state, gid, "error".clone(), r.error_code, r.message)
+                    finish_err(state, o.clone(), gid.clone(), out_path.clone(), r.error_code, r.message)
                 }
                 return
             }
@@ -453,10 +496,10 @@ pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, t
             if sep is .Some(pos) {
                 let c = aria2.util.parse_i64_opt(e[0..pos]) ?? 1
                 let m = e[pos + 1..e.len()]
-                aria2.manager.set_status(state, gid, "error".clone(), c, m.clone())
+                finish_err(state, o.clone(), gid.clone(), out_path.clone(), c, m.clone())
                 return
             }
-            aria2.manager.set_status(state, gid, "error".clone(), code, msg)
+            finish_err(state, o.clone(), gid.clone(), out_path.clone(), code, msg)
             return
         }
     }
@@ -466,9 +509,8 @@ pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, t
         return
     }
     assemble(out_path.clone(), seg_count)
-    let _ = aria2.control.delete_control(out_path.clone())
-    aria2.manager.update_progress(state, gid, total, 0, 0)
-    aria2.manager.set_status(state, gid, "complete".clone(), 0, "")
+    aria2.manager.update_progress(state, gid.clone(), total, 0, 0)
+    finish_ok(state, o.clone(), gid.clone(), out_path.clone())
 }
 
 pub fn worker_loop(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, stop_when_idle: bool) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {

@@ -148,6 +148,7 @@ fn task_row(task: motrix.core.db.Task, p: Palette) -> bloodui.Div {
             .child(t(meta, 11.0, p.muted)))
         .child(pill(task.status.clone(), fg, bg))
         .child(action)
+        .child(btn("Details".clone(), "act:detail:${task.id}".clone(), p, false))
         .child(btn("Remove".clone(), "act:remove:${task.id}".clone(), p, false))
 }
 
@@ -158,13 +159,15 @@ fn empty_state(text: str, p: Palette) -> bloodui.Div {
 
 fn filtered_tasks(state: motrix.ui.state.UiState) -> Vec<motrix.core.db.Task> {
     let out = Vec.new<motrix.core.db.Task>()
+    let needle = std.text.lower(state.search.clone())
     for item in state.tasks.clone() {
         let task = item.clone()
         let keep = state.filter == "all"
             || (state.filter == "active" && (task.status == "downloading" || task.status == "queued" || task.status == "seeding"))
             || (state.filter == "completed" && task.status == "completed")
             || (state.filter == "error" && task.status == "error")
-        if keep { out.push(move task) }
+        let matches = needle.len() == 0 || std.text.lower(task.name.clone()).contains(needle.clone())
+        if keep && matches { out.push(move task) }
     }
     out
 }
@@ -246,6 +249,7 @@ fn downloads_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(filter_btn("Completed".clone(), "completed".clone(), state.clone(), p))
         .child(filter_btn("Error".clone(), "error".clone(), state.clone(), p))
         .child(bloodui.div().flex_1())
+        .child(btn(if state.search.len() > 0 { "Search: ${state.search}".clone() } else { "Search".clone() }, "search-open".clone(), p, state.edit_key == "search"))
         .child(btn("Pause all".clone(), "act:pause-all".clone(), p, false))
         .child(btn("Resume all".clone(), "act:resume-all".clone(), p, false))
         .child(btn("Clear completed".clone(), "act:clear".clone(), p, false))
@@ -266,8 +270,15 @@ fn downloads_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     } else {
         bloodui.div()
     }
+    let search_input = if state.edit_key == "search" {
+        bloodui.div().flex_row().items_center().gap(8.0).p(8.0).rounded(10.0).bg(p.panel)
+            .child(t(if state.edit_value.len() > 0 { "${state.edit_value}▌".clone() } else { "Search downloads…".clone() }, 13.0, p.text).flex_1())
+            .child(btn("Clear".clone(), "search-clear".clone(), p, false))
+    } else {
+        bloodui.div()
+    }
     let body = if list.len() == 0 { empty_state("No downloads yet — press + New Download".clone(), p) } else { mut_list }
-    bloodui.div().flex_col().gap(12.0).flex_1().child(toolbar).child(more).child(body)
+    bloodui.div().flex_col().gap(12.0).flex_1().child(toolbar).child(search_input).child(more).child(body)
 }
 
 fn trackers_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
@@ -444,6 +455,49 @@ fn header(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(btn("+ New Download".clone(), "open-add".clone(), p, true))
 }
 
+fn detail_panel(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let found: Option<motrix.core.db.Task> = .None
+    for task in state.tasks.clone() {
+        if task.id == state.detail_id {
+            found = .Some(task.clone())
+            break
+        }
+    }
+    let body = bloodui.div().flex_col().gap(10.0).w(.Px(620.0)).max_w(.Percent(0.92)).p(20.0).rounded(16.0).bg(p.panel)
+        .border_color(p.border).border_1()
+    match found {
+        .Some(task) => {
+            body = body.child(bloodui.div().flex_row().items_center().gap(8.0)
+                .child(t(task.name.clone(), 16.0, p.text).flex_1())
+                .child(pill(task.status.clone(), p.accent, p.pill)))
+            body = body.child(t(task.saveDir.clone(), 11.0, p.muted))
+            body = body.child(t("${motrix.core.util.format_bytes(task.totalBytes.to_i64())} · ${motrix.core.util.format_speed(task.downloadSpeed.to_i64())} · ${task.uris.len()} URI(s)", 11.0, p.muted))
+            match task.infoHash {
+                .Some(ih) => body = body.child(t("Info hash: ${ih}", 11.0, p.muted)),
+                .None => {}
+            }
+            body = body.child(t("Files (${state.detail_files.len()})", 12.0, p.muted))
+            let files_box = bloodui.div().flex_col().gap(3.0)
+            let shown = 0u64
+            for f in state.detail_files.clone() {
+                if shown < 12 {
+                    files_box = files_box.child(t("${f.path}  (${motrix.core.util.format_bytes(f.completedLength.to_i64())}/${motrix.core.util.format_bytes(f.length.to_i64())})", 11.0, p.muted))
+                }
+                shown = shown + 1
+            }
+            body = body.child(files_box)
+            body = body.child(bloodui.div().flex_row().gap(8.0).justify_end()
+                .child(btn("Close".clone(), "detail-close".clone(), p, true)))
+        }
+        .None => {
+            body = body.child(t("Task not found".clone(), 14.0, p.text))
+                .child(btn("Close".clone(), "detail-close".clone(), p, false))
+        }
+    }
+    bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).w_full().h_full().bg(p.overlay)
+        .flex_row().items_center().justify_center().child(body)
+}
+
 pub fn view(state: motrix.ui.state.UiState) -> bloodui.Div {
     let p = palette(state.dark)
     let content = match state.view {
@@ -461,6 +515,8 @@ pub fn view(state: motrix.ui.state.UiState) -> bloodui.Div {
             .child(content))
     if state.add_open {
         root.child(add_dialog(state, p))
+    } else if state.detail_id.len() > 0 {
+        root.child(detail_panel(state, p))
     } else {
         root
     }

@@ -11,7 +11,7 @@ blood pkg lock
 ./scripts/check.sh          # fetch + check + test + build
 # or individually:
 blood check
-blood test                  # 40 tests (core + BloodUI + aria2)
+blood test                  # 41 tests (core + BloodUI + aria2)
 blood build aria2.cli.main -o ./build/aria2c
 blood build motrix.cli.main -o ./build/motrix
 blood build motrix.cli.bt.main -o ./build/motrix-bt
@@ -120,7 +120,7 @@ See `../spec/05-interfaces.md` for payloads and error codes.
 ## Verification
 
 - `blood check` — ok
-- `blood test` — 40/40 (core + BloodUI + aria2)
+- `blood test` — 41/41 (core + BloodUI + aria2)
 - `blood build motrix.cli.main` — `motrix 0.1.0 (Blood rewrite)`
 - `blood build motrix.ui.main` — `motrix-ui`
 - Sandbox E2E: 2 MiB HTTP download completes with matching SHA-256; API

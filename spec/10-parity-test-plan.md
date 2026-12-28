@@ -103,3 +103,17 @@ Plugin sandbox, browser extension bridge, NAT, GeoIP, media/ffmpeg/yt-dlp,
 legacy migration, torrent creator, auto-update and OS packaging have no port
 and are marked Gap in `PARITY.md`; they are not part of the parity score for
 this rewrite.
+
+
+## G. Integration suite
+
+`tests/integration.sh` covers:
+
+| Group | Checks |
+|---|---|
+| 1 | CLI HTTP download with the Blood `aria2c` engine, SHA-256 match |
+| 2 | CLI pause/resume/remove |
+| 3 | aria2 JSON-RPC method conformance (`getUris`, `getServers`, `getPeers`, `changeUri`, `purgeDownloadResult`, `system.multicall`, checksum error 32) |
+| 4 | Torrent creator (btorrent, hybrid) |
+| 5 | BitTorrent transfer: local btorrent seeder → `motrix-bt` worker, SHA-256 match |
+| 6 | HTTP API endpoints all return 200 |

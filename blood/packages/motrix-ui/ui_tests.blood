@@ -221,3 +221,32 @@ test "plugins view and dashboard tile layout render" {
     assert dash_text.contains("ENGINE") && dash_text.contains("ACTIVE")
     assert !dash_text.contains("TRANSFER")
 }
+
+test "task detail panel, search and plugin search flow" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
+    let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
+    let state = sample_state()
+    state.view = .Downloads
+    state.detail_id = "task-1".clone()
+    state.detail_files = [motrix.core.tasks.FileInfo {
+        path: "/tmp/ubuntu.iso".clone(), length: 1048576, completedLength: 440000, selected: true,
+    }]
+    let detail = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert hitboxes_has(detail, "detail-close")
+    let detail_text = frame_text(detail)
+    assert detail_text.contains("ubuntu.iso") && detail_text.contains("Files (1)")
+    state.detail_id = "".clone()
+    assert motrix.ui.state.apply_click(mut state, "search-open")
+    for ch in ["u", "b", "u", "n"] {
+        assert motrix.ui.state.apply_key(mut state, ch.clone(), .Some(ch.clone()))
+    }
+    assert motrix.ui.state.apply_key(mut state, "enter".clone(), .None)
+    assert state.search == "ubun"
+    let found = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert frame_text(found).contains("ubuntu.iso")
+    state.search = "zzz".clone()
+    let empty = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert frame_text(empty).contains("No downloads yet")
+}

@@ -97,6 +97,18 @@ fn run(task_id: str, save_dir: str, source: str) -> u8 needs { std.sys.Host, std
     } else {
         try { btorrent.load_torrent(source.clone(), save_dir.clone(), btorrent.TorrentLimits {})? } catch { _ => { set_error(task_id.clone(), "could not read torrent file".clone()); return 1 } }
     }
+    match std.sys.Env.var("MOTRIX_BT_PEERS") {
+        .Some(list) => {
+            for part in list.split(",") {
+                let t = part.trim()
+                if t.len() > 0 {
+                    let addr = try { std.sys.SocketAddr.parse(motrix.core.util.owned(t))? } catch { _ => continue }
+                    params.peers.push(addr)
+                }
+            }
+        }
+        .None => {}
+    }
     let started = try { btorrent.start(btorrent.Config {})? } catch { _ => { set_error(task_id.clone(), "could not start torrent session".clone()); return 1 } }
     let (session, lanes) = started
     defer lanes.close()

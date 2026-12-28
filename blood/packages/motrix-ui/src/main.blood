@@ -16,6 +16,8 @@ fn refresh_data(mut app: bloodui.App) needs { std.sys.Fs, std.sys.Env, std.sys.C
     let unread = try { motrix.core.db.unread_count()? } catch { _ => 0u64 }
     let plugins = motrix.core.plugins.list()
     let lang = motrix.core.i18n.normalize(s.app.language.clone())
+    let prev = try { app.get_global<motrix.ui.state.UiState>()? } catch { _ => motrix.ui.state.UiState {} }
+    let detail_files = if prev.detail_id.len() > 0 { motrix.core.tasks.files_of(s.clone(), prev.detail_id.clone()) } else { Vec.new<motrix.core.tasks.FileInfo>() }
     let _ = app.update_global<motrix.ui.state.UiState, ()> { state, _ => {
         state.settings = Option.Some(s.clone())
         state.tasks = tasks.clone()
@@ -27,6 +29,7 @@ fn refresh_data(mut app: bloodui.App) needs { std.sys.Fs, std.sys.Env, std.sys.C
         state.unread = unread
         state.plugins = plugins.clone()
         state.lang = lang.clone()
+        state.detail_files = detail_files.clone()
     } } ?? ()
 }
 
@@ -201,7 +204,7 @@ fn register_handlers(mut window: bloodui.Window, state: motrix.ui.state.UiState)
     let ids = Vec.new<str>()
     for id in ["nav:dashboard", "nav:downloads", "nav:trackers", "nav:notifications", "nav:settings",
         "open-add", "add-cancel", "add-submit", "add-paused", "theme-toggle",
-        "dismiss-message", "act:pause-all", "act:resume-all", "act:clear",
+        "dismiss-message", "detail-close", "search-open", "search-clear", "act:pause-all", "act:resume-all", "act:clear",
         "act:trackers-update", "tracker-open", "tracker-cancel", "tracker-submit",
         "act:notifications-read", "act:engine-restart",
         "filter:all", "filter:active", "filter:completed", "filter:error",
@@ -222,6 +225,7 @@ fn register_handlers(mut window: bloodui.Window, state: motrix.ui.state.UiState)
         ids.push("act:resume:${task.id}")
         ids.push("act:remove:${task.id}")
         ids.push("act:retry:${task.id}")
+        ids.push("act:detail:${task.id}")
     }
     for url in state.trackers {
         ids.push("act:tracker-remove:${url}")
