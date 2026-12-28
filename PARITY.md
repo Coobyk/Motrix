@@ -60,7 +60,7 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | Media pipeline | `core/media/*` | `motrix-core/src/{media,hls,dash}.blood` | Port (yt-dlp detect/resolve/download + HLS/DASH mux) | CLI `media`, `/api/media`, integration group 13 |
 | Legacy v1 import | `core/legacy-import/*` | `motrix-core/src/legacy.blood` | Port (aria2 `download.session` profile) | CLI `legacy detect|import`, `/api/legacy` |
 | Torrent creator | `server/routes/torrent-creator.ts` | `motrix-core/src/torrent.blood` (btorrent) | Port (hybrid v1+v2, file/dir) | CLI `torrent-create`, `/api/torrents/create` |
-| App auto-update / OS packaging | `electron-builder`, `app-update-service` | `motrix-core/src/{update,hash}.blood`, `packaging/` | Port (manifest check/download + tar.gz/.deb script) | CLI `update`; packaging script |
+| App auto-update / OS packaging | `electron-builder`, `app-update-service` | `motrix-core/src/{update,hash}.blood`, `packaging/` | Port (update manifest/download; tar.gz/.deb/AppImage/macOS app/Windows Inno Setup) | CLI `update`; packaging scripts (Linux .deb/tar.gz verified in sandbox) |
 | Operator device-code pairing | `operator-admin.ts` | `motrix-core/src/pairing.blood` | Port (code/approve/exchange token) | CLI `pair`, `/api/pair/*` |
 | Dashboard tile layout customisation | `dashboard-layout.ts` | `app.dashboardTiles` setting + BloodUI `dashboard_card` | Port | settings + UI render |
 | Full localisation | `shared/locales` | `motrix-core/src/i18n.blood` (20 languages) | Port (UI labels) | CLI `i18n`, BloodUI `tr()`; unit test |

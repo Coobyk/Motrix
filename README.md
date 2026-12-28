@@ -121,7 +121,10 @@ upstream does), and BitTorrent uses
 - **Dashboard layout & i18n** — `app.dashboardTiles` layout and 20 UI
   languages (`motrix i18n`, BloodUI `tr()`).
 - **OS integration & packaging** — XDG autostart, `magnet:`/`motrix:` handler
-  registration, and `packaging/build-packages.sh` (tar.gz + .deb).
+  registration, `packaging/build-packages.sh` (tar.gz + .deb),
+  `packaging/linux/build-appimage.sh` (AppImage), `packaging/macos/build-macos-app.sh`
+  (Motrix.app + zip with URL schemes) and `packaging/windows/{build-windows.ps1,motrix.iss}`
+  (Inno Setup installer with magnet/motrix URL handlers).
 - **Session restore** — unfinished tasks missing from aria2 are re-added on
   sync.
 
