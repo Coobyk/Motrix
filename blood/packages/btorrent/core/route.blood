@@ -1,0 +1,6 @@
+/// Which torrents must stay off the ordinary network.
+namespace btorrent
+
+/// Whether the torrent is only for peers and trackers on I2P. Others would see the address it is meant to hide.
+pub fn Settings.bars(s: Settings, flags: TorrentFlags) -> bool { flags.i2p_torrent && !s.allow_i2p_mixed }
+

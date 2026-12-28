@@ -9,13 +9,13 @@ ARCH="${ARCH:-amd64}"
 mkdir -p "$DIST"
 
 export PATH="$HOME/.blood/bin:$PATH"
-(cd "$BLOOD" && blood build motrix.cli.main -o "$DIST/motrix" && blood build motrix.ui.main -o "$DIST/motrix-ui")
+(cd "$BLOOD" && blood build motrix.cli.main -o "$DIST/motrix" && blood build motrix.cli.bt.main -o "$DIST/motrix-bt" && blood build aria2.cli.main -o "$DIST/aria2c" && blood build motrix.ui.main -o "$DIST/motrix-ui")
 
 # Portable tarball
 STAGE="$DIST/motrix-${VERSION}-linux-${ARCH}"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/usr/bin" "$STAGE/usr/share/applications" "$STAGE/usr/lib/systemd/user"
-cp "$DIST/motrix" "$DIST/motrix-ui" "$STAGE/usr/bin/"
+cp "$DIST/motrix" "$DIST/motrix-ui" "$DIST/motrix-bt" "$DIST/aria2c" "$STAGE/usr/bin/"
 cp "$ROOT/packaging/motrix.desktop" "$STAGE/usr/share/applications/motrix.desktop"
 cp "$ROOT/packaging/motrix-server.service" "$STAGE/usr/lib/systemd/user/"
 cp "$ROOT/LICENSE" "$ROOT/README.md" "$STAGE/"
@@ -25,7 +25,7 @@ tar -C "$DIST" -czf "$DIST/motrix-${VERSION}-linux-${ARCH}.tar.gz" "motrix-${VER
 DEB="$DIST/deb-root"
 rm -rf "$DEB"
 mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/usr/share/applications" "$DEB/usr/lib/systemd/user"
-cp "$DIST/motrix" "$DIST/motrix-ui" "$DEB/usr/bin/"
+cp "$DIST/motrix" "$DIST/motrix-ui" "$DIST/motrix-bt" "$DIST/aria2c" "$DEB/usr/bin/"
 cp "$ROOT/packaging/motrix.desktop" "$DEB/usr/share/applications/motrix.desktop"
 cp "$ROOT/packaging/motrix-server.service" "$DEB/usr/lib/systemd/user/"
 cat > "$DEB/DEBIAN/control" <<CONTROL

@@ -1,0 +1,287 @@
+namespace aria2.options
+
+pub struct Options {
+    pub dir: str = ".",
+    pub out: str = "",
+    pub split: u64 = 5,
+    pub min_split_size: u64 = 1048576,
+    pub max_connection_per_server: u64 = 1,
+    pub max_concurrent_downloads: u64 = 5,
+    pub max_tries: u64 = 5,
+    pub retry_wait: u64 = 0,
+    pub connect_timeout: u64 = 30,
+    pub timeout: u64 = 60,
+    pub max_download_limit: u64 = 0,
+    pub max_overall_download_limit: u64 = 0,
+    pub file_allocation: str = "none",
+    pub continue_download: bool = false,
+    pub allow_overwrite: bool = false,
+    pub auto_file_renaming: bool = true,
+    pub user_agent: str = "aria2/1.37.0-blood",
+    pub referer: str = "",
+    pub headers: Vec<str> = Vec.new(),
+    pub http_user: str = "",
+    pub http_passwd: str = "",
+    pub checksum: str = "",
+    pub input_file: str = "",
+    pub save_session: str = "",
+    pub enable_rpc: bool = false,
+    pub rpc_listen_port: u64 = 6800,
+    pub rpc_listen_all: bool = false,
+    pub rpc_secret: str = "",
+    pub quiet: bool = false,
+    pub log: str = "",
+}
+
+pub struct CliArgs {
+    pub options: Options,
+    pub uris: Vec<str>,
+    pub show_version: bool,
+    pub show_help: bool,
+}
+
+pub fn is_value_flag(name: str) -> bool {
+    name == "dir" || name == "out" || name == "split" || name == "min-split-size"
+        || name == "max-connection-per-server" || name == "max-concurrent-downloads"
+        || name == "max-tries" || name == "retry-wait" || name == "connect-timeout"
+        || name == "timeout" || name == "max-download-limit"
+        || name == "max-overall-download-limit" || name == "file-allocation"
+        || name == "user-agent" || name == "referer" || name == "header"
+        || name == "http-user" || name == "http-passwd" || name == "checksum"
+        || name == "input-file" || name == "save-session" || name == "rpc-listen-port"
+        || name == "rpc-secret" || name == "log" || name == "log-level"
+        || name == "console-log-level" || name == "summary-interval"
+        || name == "auto-save-interval" || name == "save-session-interval"
+        || name == "conf-path" || name == "seed-ratio" || name == "seed-time"
+        || name == "bt-max-peers" || name == "listen-port" || name == "dht-listen-port"
+        || name == "dht-file-path" || name == "dht-file-path6" || name == "disk-cache"
+        || name == "lowest-speed-limit" || name == "max-file-not-found"
+        || name == "bt-tracker" || name == "all-proxy" || name == "all-proxy-user"
+        || name == "all-proxy-passwd" || name == "rpc-user" || name == "rpc-passwd"
+        || name == "rpc-allow-origin-all" || name == "rpc-max-request-size"
+}
+
+fn clamp_u64(value: u64, lo: u64, hi: u64) -> u64 {
+    if value < lo { lo } else if value > hi { hi } else { value }
+}
+
+pub fn apply(mut o: Options, name: str, value: str) -> bool {
+    let v = value.trim()
+    if name == "dir" {
+        o.dir = motrix_owned(v)
+        return true
+    }
+    if name == "out" {
+        o.out = motrix_owned(v)
+        return true
+    }
+    if name == "split" {
+        o.split = clamp_u64(motrix_size(v) ?? o.split, 1, 1024)
+        return true
+    }
+    if name == "min-split-size" {
+        o.min_split_size = clamp_u64(motrix_size(v) ?? o.min_split_size, 1, 1073741824)
+        return true
+    }
+    if name == "max-connection-per-server" {
+        o.max_connection_per_server = clamp_u64(motrix_size(v) ?? o.max_connection_per_server, 1, 16)
+        return true
+    }
+    if name == "max-concurrent-downloads" {
+        o.max_concurrent_downloads = clamp_u64(motrix_size(v) ?? o.max_concurrent_downloads, 1, 200)
+        return true
+    }
+    if name == "max-tries" {
+        o.max_tries = clamp_u64(motrix_size(v) ?? o.max_tries, 0, 1000)
+        return true
+    }
+    if name == "retry-wait" {
+        o.retry_wait = clamp_u64(motrix_size(v) ?? o.retry_wait, 0, 3600)
+        return true
+    }
+    if name == "connect-timeout" {
+        o.connect_timeout = clamp_u64(motrix_size(v) ?? o.connect_timeout, 1, 3600)
+        return true
+    }
+    if name == "timeout" {
+        o.timeout = clamp_u64(motrix_size(v) ?? o.timeout, 1, 86400)
+        return true
+    }
+    if name == "max-download-limit" {
+        o.max_download_limit = motrix_size(v) ?? o.max_download_limit
+        return true
+    }
+    if name == "max-overall-download-limit" {
+        o.max_overall_download_limit = motrix_size(v) ?? o.max_overall_download_limit
+        return true
+    }
+    if name == "file-allocation" {
+        o.file_allocation = motrix_owned(v)
+        return true
+    }
+    if name == "continue" {
+        o.continue_download = motrix_parse_bool(v) ?? true
+        return true
+    }
+    if name == "allow-overwrite" {
+        o.allow_overwrite = motrix_parse_bool(v) ?? true
+        return true
+    }
+    if name == "auto-file-renaming" {
+        o.auto_file_renaming = motrix_parse_bool(v) ?? true
+        return true
+    }
+    if name == "user-agent" {
+        o.user_agent = motrix_owned(v)
+        return true
+    }
+    if name == "referer" {
+        o.referer = motrix_owned(v)
+        return true
+    }
+    if name == "header" {
+        o.headers.push(motrix_owned(v))
+        return true
+    }
+    if name == "http-user" {
+        o.http_user = motrix_owned(v)
+        return true
+    }
+    if name == "http-passwd" {
+        o.http_passwd = motrix_owned(v)
+        return true
+    }
+    if name == "checksum" {
+        o.checksum = motrix_owned(v)
+        return true
+    }
+    if name == "input-file" {
+        o.input_file = motrix_owned(v)
+        return true
+    }
+    if name == "save-session" {
+        o.save_session = motrix_owned(v)
+        return true
+    }
+    if name == "enable-rpc" {
+        o.enable_rpc = motrix_parse_bool(v) ?? true
+        return true
+    }
+    if name == "rpc-listen-port" {
+        o.rpc_listen_port = clamp_u64(motrix_size(v) ?? o.rpc_listen_port, 1024, 65535)
+        return true
+    }
+    if name == "rpc-listen-all" {
+        o.rpc_listen_all = motrix_parse_bool(v) ?? true
+        return true
+    }
+    if name == "rpc-secret" {
+        o.rpc_secret = motrix_owned(v)
+        return true
+    }
+    if name == "quiet" {
+        o.quiet = motrix_parse_bool(v) ?? true
+        return true
+    }
+    if name == "log" {
+        o.log = motrix_owned(v)
+        return true
+    }
+    false
+}
+
+fn motrix_owned(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    b.to_str() ?? ""
+}
+
+fn motrix_size(s: str) -> Option<u64> {
+    return aria2.util.parse_size(s)
+}
+
+fn motrix_parse_bool(s: str) -> Option<bool> {
+    return aria2.util.parse_bool(s)
+}
+
+pub fn parse(args: Vec<str>) -> CliArgs {
+    let o = Options {}
+    let uris = Vec.new<str>()
+    let show_version = false
+    let show_help = false
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args.get_view(i) ?? ""
+        if a == "--version" || a == "-v" || a == "-V" {
+            show_version = true
+            i = i + 1
+            continue
+        }
+        if a == "--help" || a == "-h" {
+            show_help = true
+            i = i + 1
+            continue
+        }
+        if a.starts_with("--") {
+            let body = a[2..a.len()]
+            let eq = aria2.util.find_index(body, "=")
+            let name = match eq { .Some(p) => aria2.util.owned(body[0..p]), .None => aria2.util.owned(body) }
+            let value = match eq {
+                .Some(p) => aria2.util.owned(body[p + 1..body.len()]),
+                .None => {
+                    if is_value_flag(name.clone()) && i + 1 < args.len() {
+                        i = i + 1
+                        aria2.util.owned(args.get_view(i) ?? "")
+                    } else {
+                        "true".clone()
+                    }
+                }
+            }
+            let known = is_value_flag(name) || name == "enable-rpc" || name == "continue"
+                || name == "allow-overwrite" || name == "auto-file-renaming"
+                || name == "rpc-listen-all" || name == "quiet"
+            if !known && eq is .None && i + 1 < args.len() {
+                // Unknown option without '=': leave a following URI alone.
+                let _ = a
+            }
+            let _ = apply(mut o, name, value)
+            i = i + 1
+            continue
+        }
+        if a.starts_with("-") && a.len() > 1 {
+            let flag = a[1..2]
+            if flag == "c" {
+                o.continue_download = true
+                i = i + 1
+                continue
+            }
+            if flag == "d" || flag == "o" || flag == "s" || flag == "x" || flag == "j" {
+                let value = if a.len() > 2 {
+                    aria2.util.owned(a[2..a.len()])
+                } else if i + 1 < args.len() {
+                    i = i + 1
+                    aria2.util.owned(args.get_view(i) ?? "")
+                } else {
+                    "".clone()
+                }
+                let name = match flag {
+                    "d" => "dir".clone(),
+                    "o" => "out".clone(),
+                    "s" => "split".clone(),
+                    "x" => "max-connection-per-server".clone(),
+                    _ => "max-concurrent-downloads".clone(),
+                }
+                let _ = apply(mut o, name, value)
+                i = i + 1
+                continue
+            }
+            i = i + 1
+            continue
+        }
+        if a.len() > 0 {
+            uris.push(motrix_owned(a))
+        }
+        i = i + 1
+    }
+    CliArgs { options: o, uris, show_version, show_help }
+}

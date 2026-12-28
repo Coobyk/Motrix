@@ -1,0 +1,150 @@
+namespace aria2.task
+
+pub struct Segment {
+    pub start: u64,
+    pub end: u64,
+    pub done: bool,
+}
+
+pub struct Task {
+    pub gid: str,
+    pub urls: Vec<str>,
+    pub dir: str,
+    pub out: str,
+    pub status: str,
+    pub total: u64,
+    pub completed: u64,
+    pub speed: u64,
+    pub connections: u64,
+    pub error_code: i64,
+    pub error_message: str,
+    pub segments: Vec<Segment>,
+    pub options: aria2.options.Options,
+    pub pause_requested: bool,
+    pub cancel_requested: bool,
+    pub resolved: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub url: str,
+}
+
+pub fn new_task(gid: str, urls: Vec<str>, opts: aria2.options.Options) -> Task needs { std.sys.Clock } {
+    let now = aria2.util.now_ms()
+    let primary = match urls.get_view(0) { .Some(u) => aria2.util.owned(u), .None => "".clone() }
+    aria2.task.Task {
+        gid: gid.clone(),
+        urls: urls.clone(),
+        dir: opts.dir.clone(),
+        out: opts.out.clone(),
+        status: "waiting".clone(),
+        total: 0,
+        completed: 0,
+        speed: 0,
+        connections: 0,
+        error_code: 0,
+        error_message: "".clone(),
+        segments: Vec.new<Segment>(),
+        options: opts.clone(),
+        pause_requested: false,
+        cancel_requested: false,
+        resolved: false,
+        created_at: now,
+        updated_at: now,
+        url: primary,
+    }
+}
+
+pub fn is_terminal(status: str) -> bool {
+    status == "complete" || status == "error"
+}
+
+pub fn output_path(t: Task) -> str {
+    std.path.join(t.dir, t.out)
+}
+
+pub fn plan_segments(total: u64, split: u64, supports_ranges: bool) -> Vec<Segment> {
+    let out = Vec.new<Segment>()
+    if total == 0 { return out }
+    if !supports_ranges || split <= 1 {
+        out.push(Segment { start: 0, end: total, done: false })
+        return out
+    }
+    let eff = if split > total { total } else { split }
+    let per = (total + eff - 1) / eff
+    let at: u64 = 0
+    while at < total {
+        let end = if at + per > total { total } else { at + per }
+        out.push(Segment { start: at, end, done: false })
+        at = end
+    }
+    out
+}
+
+fn file_obj(t: Task) -> str {
+    let path = output_path(t)
+    let done = if t.total > 0 && t.completed > t.total { t.total } else { t.completed }
+    "{\"index\":\"1\",\"path\":${aria2.util.json_str(path)},\"length\":\"${t.total}\",\"completedLength\":\"$done\",\"selected\":\"true\"}"
+}
+
+fn all_fields(t: Task) -> Vec<(str, str)> {
+    let fields = Vec.new<(str, str)>()
+    fields.push(("gid".clone(), "\"${t.gid}\""))
+    fields.push(("status".clone(), "\"${t.status}\""))
+    fields.push(("totalLength".clone(), "\"${t.total}\""))
+    fields.push(("completedLength".clone(), "\"${t.completed}\""))
+    fields.push(("downloadSpeed".clone(), "\"${t.speed}\""))
+    fields.push(("uploadSpeed".clone(), "\"0\""))
+    fields.push(("connections".clone(), "\"${t.connections}\""))
+    fields.push(("dir".clone(), aria2.util.json_str(t.dir)))
+    fields.push(("files".clone(), "[${file_obj(t)}]"))
+    fields.push(("errorCode".clone(), "\"${t.error_code}\""))
+    fields.push(("errorMessage".clone(), aria2.util.json_str(t.error_message)))
+    fields.push(("followedBy".clone(), "[]".clone()))
+    fields.push(("numPieces".clone(), "\"0\""))
+    fields.push(("pieceLength".clone(), "\"0\""))
+    fields.push(("infoHash".clone(), "\"\"".clone()))
+    fields.push(("seeder".clone(), "\"false\""))
+    fields
+}
+
+pub fn task_json(t: Task, keys: Option<Vec<str>>) -> str {
+    let fields = all_fields(t)
+    let out = "{"
+    let first = true
+    match keys {
+        .Some(requested) => {
+            for f in fields {
+                if requested.contains(f.0.clone()) {
+                    if !first { out.push(", ") }
+                    first = false
+                    out.push("${aria2.util.json_str(f.0)}: ${f.1}")
+                }
+            }
+        }
+        .None => {
+            for f in fields {
+                if !first { out.push(", ") }
+                first = false
+                out.push("${aria2.util.json_str(f.0)}: ${f.1}")
+            }
+        }
+    }
+    out.push("}")
+    out
+}
+
+pub fn tasks_json(tasks: Vec<Task>, keys: Option<Vec<str>>) -> str {
+    let out = "["
+    let first = true
+    for t in tasks {
+        if !first { out.push(", ") }
+        first = false
+        out.push(task_json(t, keys.clone()))
+    }
+    out.push("]")
+    out
+}
+
+pub fn files_json(t: Task) -> str {
+    "[${file_obj(t)}]"
+}

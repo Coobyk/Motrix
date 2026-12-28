@@ -11,8 +11,10 @@ blood pkg lock
 ./scripts/check.sh          # fetch + check + test + build
 # or individually:
 blood check
-blood test                  # 27 tests (core + headless BloodUI)
+blood test                  # 40 tests (core + BloodUI + aria2)
+blood build aria2.cli.main -o ./build/aria2c
 blood build motrix.cli.main -o ./build/motrix
+blood build motrix.cli.bt.main -o ./build/motrix-bt
 blood build motrix.ui.main -o ./build/motrix-ui
 ./build/motrix version
 ./build/motrix-ui            # native desktop app
@@ -54,6 +56,9 @@ Requirements: Blood 0.0.24 (pinned in `workspace.blood`), Clang 16+ / lld, and
     Notifications, Plugins, Settings
   - `ui_tests.blood` — headless BloodUI render/interaction tests
 - `packages/motrix-cli/src/main.blood` — the `motrix` binary
+- `packages/motrix-cli/src/bt_worker.blood` — `motrix-bt`, the btorrent worker
+- `packages/aria2/` — vendored Coobyk/aria2-blood (GPL-2.0) → `aria2c`
+- `packages/btorrent/` — vendored nexxeln/btorrent (MIT)
 - `scripts/check.sh` — CI-style gate
 
 ## Runtime
@@ -115,7 +120,7 @@ See `../spec/05-interfaces.md` for payloads and error codes.
 ## Verification
 
 - `blood check` — ok
-- `blood test` — 27/27 (core + headless BloodUI views)
+- `blood test` — 40/40 (core + BloodUI + aria2)
 - `blood build motrix.cli.main` — `motrix 0.1.0 (Blood rewrite)`
 - `blood build motrix.ui.main` — `motrix-ui`
 - Sandbox E2E: 2 MiB HTTP download completes with matching SHA-256; API

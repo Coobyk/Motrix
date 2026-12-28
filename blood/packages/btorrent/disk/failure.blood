@@ -1,0 +1,55 @@
+/// Why a disk call failed, and at what.
+namespace btorrent.disk
+
+/// A fault with the operation and the file it happened to. `file` is `None` when it concerns the
+/// torrent's folder or its part file.
+@derive(Eq, Show)
+pub struct Failure { pub fault: btorrent.Fault, pub operation: btorrent.Operation, pub file: Option<u32> }
+
+/// Whether the disk would not take the bytes of a write, and may do so later: it is full or read-only,
+/// or we are not allowed to. What is there already can still be read.
+pub fn Failure.stops_writing(f: Failure) -> bool {
+    if f.fault.category != "system" || f.operation is .FileRead | .PartfileRead | .FileStat { return false }
+    for c in [std.os.EROFS, std.os.EACCES, std.os.EPERM, std.os.ENOSPC, std.os.EFBIG] { if f.fault.code == c { return true } }
+    false
+}
+
+/// Whether the failure says that a file with bytes of ours is gone or was cut short. What counts has to be looked at then.
+pub fn Failure.is_gone(f: Failure) -> bool { f.operation is .FileOpen | .FileStat | .PartfileWrite && is_missing(f) }
+
+/// Whether the failure says that the part file lacks bytes of a piece. The piece has to start over, and then they go there.
+pub fn Failure.starts_over(f: Failure) -> bool { f.operation is .PartfileRead && f.fault.category == "system" && f.fault.code == std.os.ENOENT }
+
+/// Whether a call for this file failed because another program holds a file open and may soon let go. Linux says so for files
+/// on a Windows share. Windows has the same error for a folder where we may not write, but then there is no file.
+priv fn is_in_use(s: Store, file: u32, e: Failure) -> bool needs { std.sys.Fs } {
+    if e.fault.category != "system" { return false }
+    if e.fault.code == std.os.EBUSY { return true }
+    if !std.os.windows() || e.fault.code != std.os.EACCES { return false }
+    if file == PART_FILE || e.operation is .PartfileRead | .PartfileWrite { return true }
+    let there = try {
+        let (base, name) = place_of(s, file)
+        let d = parent_of(base, name, false, s.links)?
+        defer Folder.close(move d)
+        d.peek(spare_leaf(s, file))?.is_some() || d.peek(leaf_of(name))? is .Some(x) && x.kind is .File
+    }
+    there.ok() ?? false
+}
+
+priv fn failed(e: std.sys.IoError, operation: btorrent.Operation, file: Option<u32>) -> Failure {
+    Failure { fault: btorrent.Fault.system(e), operation, file }
+}
+
+priv fn refused(code: btorrent.Code, operation: btorrent.Operation, file: Option<u32>) -> Failure {
+    Failure { fault: btorrent.Fault.of(code), operation, file }
+}
+
+/// A call with a range or a piece that does not exist, or that is not allowed yet.
+priv fn invalid(operation: btorrent.Operation, file: Option<u32>) -> Failure {
+    failed(std.sys.io_of(std.os.EINVAL, ""), operation, file)
+}
+
+/// The value, or the system's error with what it happened to.
+priv fn io<T: ?Discard>(move r: Result<T, std.sys.IoError>, operation: btorrent.Operation, file: Option<u32>) -> T fails { Failure } {
+    match move r { .Ok(v) => move v, .Err(e) => fail failed(e, operation, file) }
+}

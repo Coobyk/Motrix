@@ -1,9 +1,6 @@
 namespace motrix.core.torrent
 
 @derive(std.Json)
-pub struct TorrentFile { pub path: str, pub length: u64 }
-
-@derive(std.Json)
 pub struct CreateOutcome {
     pub ok: bool,
     pub path: str,
@@ -14,153 +11,41 @@ pub struct CreateOutcome {
     pub file_count: u64,
 }
 
-fn base_name(path: str) -> str {
-    let n = path.len()
-    let mut_end = n
-    while mut_end > 1 && path.byte(mut_end - 1) == 47u8 { mut_end -= 1 }
-    let t = motrix.core.util.owned(path[0..mut_end])
-    match motrix.core.util.last_index(t, "/") {
-        .Some(i) => motrix.core.util.owned(t[i + 1..t.len()]),
-        .None => motrix.core.util.owned(t),
-    }
-}
-
-@overflow(wrap)
-fn rol32(x: u32, n: u32) -> u32 {
-    (x << n) | (x >> (32 - n))
-}
-
-@overflow(wrap)
-pub fn sha1(data: [u8]) -> [u8; 20] {
-    let h0: u32 = 0x67452301u32
-    let h1: u32 = 0xEFCDAB89u32
-    let h2: u32 = 0x98BADCFEu32
-    let h3: u32 = 0x10325476u32
-    let h4: u32 = 0xC3D2E1F0u32
-    let bit_len: u64 = data.len() * 8
-    let msg = std.bytes.Bytes.with_capacity(data.len() + 72)
-    msg.push_bytes(data)
-    msg.push_byte(0x80u8)
-    while (msg.len() % 64) != 56 {
-        msg.push_byte(0u8)
-    }
-    msg.push_u64_be(bit_len)
-    let raw = msg.view_of()
-    let w: [u32; 80] = [0u32; 80]
-    let offset: u64 = 0
-    while offset < raw.len() {
-        let i: u64 = 0
-        while i < 16 {
-            let j = offset + i * 4
-            w[i] = (raw[j].to_u32() << 24) | (raw[j + 1].to_u32() << 16) | (raw[j + 2].to_u32() << 8) | raw[j + 3].to_u32()
-            i += 1
-        }
-        i = 16
-        while i < 80 {
-            w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1)
-            i += 1
-        }
-        let a = h0
-        let b = h1
-        let c = h2
-        let d = h3
-        let e = h4
-        i = 0
-        while i < 80 {
-            let f: u32 = if i < 20 { (b & c) | ((b ^ 0xFFFFFFFFu32) & d) }
-                else if i < 40 { b ^ c ^ d }
-                else if i < 60 { (b & c) | (b & d) | (c & d) }
-                else { b ^ c ^ d }
-            let k: u32 = if i < 20 { 0x5A827999u32 }
-                else if i < 40 { 0x6ED9EBA1u32 }
-                else if i < 60 { 0x8F1BBCDCu32 }
-                else { 0xCA62C1D6u32 }
-            let temp = rol32(a, 5) + f + e + k + w[i]
-            e = d
-            d = c
-            c = rol32(b, 30)
-            b = a
-            a = temp
-            i += 1
-        }
-        h0 = h0 + a
-        h1 = h1 + b
-        h2 = h2 + c
-        h3 = h3 + d
-        h4 = h4 + e
-        offset += 64
-    }
-    let out: [u8; 20] = [0u8; 20]
-    let hs: [u32; 5] = [h0, h1, h2, h3, h4]
-    for n in 0..5 {
-        let v = hs[n]
-        out[n * 4] = (v >> 24).to_u8()
-        out[n * 4 + 1] = (v >> 16).to_u8()
-        out[n * 4 + 2] = (v >> 8).to_u8()
-        out[n * 4 + 3] = v.to_u8()
-    }
-    out
+@derive(std.Json)
+pub struct TorrentInfo {
+    pub ok: bool,
+    pub name: str,
+    pub info_hash: str,
+    pub total_bytes: u64,
+    pub file_count: u64,
+    pub piece_count: u64,
+    pub trackers: Vec<str>,
+    pub error: str,
 }
 
 pub fn sha1_hex(data: [u8]) -> str {
-    motrix.core.util.hex_encode(sha1(data))
+    motrix.core.util.hex_encode(std.crypto.sha1(data))
 }
 
-fn bencode_str(mut b: std.bytes.Bytes, s: str) {
-    b.push_u64(s.len())
-    b.push_byte(58u8)
-    b.push_str(s)
-}
-
-fn bencode_bytes(mut b: std.bytes.Bytes, s: [u8]) {
-    b.push_u64(s.len())
-    b.push_byte(58u8)
-    b.push_bytes(s)
-}
-
-fn bencode_int(mut b: std.bytes.Bytes, n: i64) {
-    b.push_byte(105u8)
-    b.push_i64(n)
-    b.push_byte(101u8)
-}
-
-fn list_dir(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
-    try { std.sys.Fs.list(path)? } catch { _ => Vec.new<std.sys.DirEntry>() }
-}
-
-fn collect_files(root: str, prefix: str, mut out: Vec<TorrentFile>, mut total: Vec<u64>) needs { std.sys.Fs } {
-    let entries = list_dir(root)
-    let names = Vec.new<str>()
-    for e in entries {
-        if e.name == "." || e.name == ".." { continue }
-        names.push(e.name.clone())
-    }
-    names.sort()
-    for name in names {
-        let full = std.path.join(root, name.clone())
-        let rel = if prefix.len() == 0 { name.clone() } else { "${prefix}/${name}" }
-        let st = try { std.sys.Fs.lstat(full.clone())? } catch { _ => std.sys.Stat { kind: std.sys.FileKind.Other, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } }
-        let kind = st.kind
-        match kind {
-            .Dir => {
-                collect_files(full, rel, mut out, mut total)
-            }
-            .File => {
-                let len = st.len
-                out.push(TorrentFile { path: rel, length: len })
-                total[0] = total[0] + len
-            }
-            _ => {}
-        }
+pub fn info_hash_hex(h: btorrent.InfoHash) -> str {
+    match h.v1() {
+        .Some(v1) => motrix.core.util.hex_encode(v1.bytes),
+        .None => match h.v2() {
+            .Some(v2) => motrix.core.util.hex_encode(v2.bytes),
+            .None => "".clone(),
+        },
     }
 }
 
-fn hash_piece(mut pieces: std.bytes.Bytes, data: [u8]) {
-    let h = sha1(data)
-    for b in h { pieces.push_byte(b) }
+fn real_file_count(layout: btorrent.FileLayout) -> u64 {
+    let n: u64 = 0
+    for f in layout.files {
+        if !f.pad { n += 1 }
+    }
+    n
 }
 
-pub fn create(src: str, output: str, announce: str, piece_length: u64) -> CreateOutcome needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+pub fn create(src: str, output: str, announce: str, piece_length: u64) -> CreateOutcome needs { std.sys.Fs, std.sys.Env, std.sys.Clock, btorrent.device.Device, std.tasks.Tasks } {
     let fail = CreateOutcome {
         ok: false,
         path: motrix.core.util.owned(output),
@@ -170,124 +55,68 @@ pub fn create(src: str, output: str, announce: str, piece_length: u64) -> Create
         total_bytes: 0,
         file_count: 0,
     }
-    let st = try { std.sys.Fs.lstat(src.clone())? } catch { _ => {
-        fail.error = "Source not found".clone()
+    let plen = if piece_length > 4294967295 { 0u32 } else { piece_length.to_u32() }
+    let opts = btorrent.CreateOptions { format: .Hybrid, piece_length: plen }
+    let made = try { btorrent.create_torrent(src.clone(), opts, btorrent.CreateProgress.new())? } catch { btorrent.Error { message, .. } => {
+        fail.error = motrix.core.util.owned(message)
         return fail
     } }
-    let kind = st.kind
-    let plen = if piece_length < 16384 { 16384 } else { piece_length }
-    let info = std.bytes.Bytes.new()
-    let pieces = std.bytes.Bytes.new()
-    let total: u64 = 0
-    let file_count: u64 = 0
-    let name = base_name(src)
-    if kind == .File {
-        let data = try { std.sys.Fs.read(src.clone())? } catch { _ => {
-            fail.error = "Could not read source".clone()
-            return fail
-        } }
-        let len = data.len()
-        let off: u64 = 0
-        while off < len {
-            let end = std.num.min(off + plen, len)
-            hash_piece(mut pieces, data[off..end])
-            off = end
-        }
-        total = len
-        file_count = 1
-        let info_b = std.bytes.Bytes.new()
-        info_b.push_byte(100u8)
-        bencode_str(mut info_b, "length".clone())
-        bencode_int(mut info_b, len.to_i64())
-        bencode_str(mut info_b, "name".clone())
-        bencode_str(mut info_b, name.clone())
-        bencode_str(mut info_b, "piece length".clone())
-        bencode_int(mut info_b, plen.to_i64())
-        bencode_str(mut info_b, "pieces".clone())
-        bencode_bytes(mut info_b, pieces.view_of())
-        info_b.push_byte(101u8)
-        info = info_b
-    } else if kind == .Dir {
-        let files = Vec.new<TorrentFile>()
-        let tot_acc: Vec<u64> = [0u64]
-        collect_files(src.clone(), "", mut files, mut tot_acc)
-        total = tot_acc[0]
-        file_count = files.len()
-        let piece_buf = std.bytes.Bytes.with_capacity(plen)
-        for f in files.clone() {
-            let data = try { std.sys.Fs.read(std.path.join(src.clone(), f.path.clone()))? } catch { _ => continue }
-            let off: u64 = 0
-            while off < data.len() {
-                let room = plen - piece_buf.len()
-                let take = std.num.min(room, data.len() - off)
-                piece_buf.push_bytes(data[off..off + take])
-                off = off + take
-                if piece_buf.len() == plen {
-                    hash_piece(mut pieces, piece_buf.view_of())
-                    piece_buf.clear()
-                }
-            }
-        }
-        if piece_buf.len() > 0 {
-            hash_piece(mut pieces, piece_buf.view_of())
-        }
-        let info_b = std.bytes.Bytes.new()
-        info_b.push_byte(100u8)
-        bencode_str(mut info_b, "files".clone())
-        info_b.push_byte(108u8)
-        for f in files.clone() {
-            info_b.push_byte(100u8)
-            bencode_str(mut info_b, "length".clone())
-            bencode_int(mut info_b, f.length.to_i64())
-            bencode_str(mut info_b, "path".clone())
-            info_b.push_byte(108u8)
-            for part in f.path.split("/") {
-                bencode_str(mut info_b, motrix.core.util.owned(part))
-            }
-            info_b.push_byte(101u8)
-            info_b.push_byte(101u8)
-        }
-        info_b.push_byte(101u8)
-        bencode_str(mut info_b, "name".clone())
-        bencode_str(mut info_b, name.clone())
-        bencode_str(mut info_b, "piece length".clone())
-        bencode_int(mut info_b, plen.to_i64())
-        bencode_str(mut info_b, "pieces".clone())
-        bencode_bytes(mut info_b, pieces.view_of())
-        info_b.push_byte(101u8)
-        info = info_b
-    } else {
-        fail.error = "Source is not a file or directory".clone()
-        return fail
-    }
-
-    let doc = std.bytes.Bytes.new()
-    doc.push_byte(100u8)
     if announce.trim().len() > 0 {
-        bencode_str(mut doc, "announce".clone())
-        bencode_str(mut doc, announce.trim())
+        made.trackers.push(btorrent.Tracker { url: motrix.core.util.owned(announce.trim()) })
     }
-    bencode_str(mut doc, "created by".clone())
-    bencode_str(mut doc, "Motrix (Blood)".clone())
-    bencode_str(mut doc, "creation date".clone())
-    bencode_int(mut doc, motrix.core.util.now_ms() / 1000)
-    bencode_str(mut doc, "info".clone())
-    doc.push_bytes(info.view_of())
-    doc.push_byte(101u8)
-
-    let written = try { std.sys.Fs.write(output.clone(), std.bytes.Bytes.into_vec(move doc))?; true } catch { _ => false }
+    made.created_by = "Motrix (Blood)".clone()
+    made.created = motrix.core.util.now_ms() / 1000
+    let bytes = try { made.write()? } catch { btorrent.Fault { message, .. } => {
+        fail.error = motrix.core.util.owned(message)
+        return fail
+    } }
+    let meta = try { btorrent.Metainfo.parse(bytes.view_of())? } catch { btorrent.Fault { message, .. } => {
+        fail.error = motrix.core.util.owned(message)
+        return fail
+    } }
+    let written = try { std.sys.Fs.write(output.clone(), bytes.clone())?; true } catch { _ => false }
     if !written {
         fail.error = "Could not write torrent file".clone()
         return fail
     }
-    let info_hash = sha1_hex(info.view_of())
     CreateOutcome {
         ok: true,
         path: motrix.core.util.owned(output),
-        info_hash,
+        info_hash: info_hash_hex(meta.info_hash),
         error: "".clone(),
-        piece_count: pieces.len() / 20,
-        total_bytes: total,
-        file_count,
+        piece_count: meta.layout.pieces().to_u64(),
+        total_bytes: meta.layout.total,
+        file_count: real_file_count(meta.layout),
+    }
+}
+
+pub fn parse(bytes: [u8]) -> TorrentInfo {
+    let fail = TorrentInfo {
+        ok: false,
+        name: "".clone(),
+        info_hash: "".clone(),
+        total_bytes: 0,
+        file_count: 0,
+        piece_count: 0,
+        trackers: Vec.new<str>(),
+        error: "".clone(),
+    }
+    let meta = try { btorrent.Metainfo.parse(bytes)? } catch { btorrent.Fault { message, .. } => {
+        fail.error = motrix.core.util.owned(message)
+        return fail
+    } }
+    let trackers = Vec.new<str>()
+    for tr in meta.trackers {
+        trackers.push(motrix.core.util.owned(tr.url))
+    }
+    TorrentInfo {
+        ok: true,
+        name: motrix.core.util.owned(meta.layout.name),
+        info_hash: info_hash_hex(meta.info_hash),
+        total_bytes: meta.layout.total,
+        file_count: real_file_count(meta.layout),
+        piece_count: meta.layout.pieces().to_u64(),
+        trackers,
+        error: "".clone(),
     }
 }

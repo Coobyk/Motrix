@@ -6,7 +6,7 @@
 - Port: the standalone Blood workspace in [`blood/`](blood/README.md).
 - Spec: [`spec/`](spec/README.md).
 - Verified: fresh Heaven sandbox (Ubuntu, `aria2c 1.37.0`, Blood 0.0.24,
-  Clang 21): `blood pkg fetch`, `blood check`, `blood test` (27/27, including
+  Clang 21): `blood pkg fetch`, `blood check`, `blood test` (40/40, including
   8 headless BloodUI tests), `blood build` for `motrix` and `motrix-ui`, plus a
   real 2 MiB HTTP download with matching SHA-256 and the HTTP API responding.
 
@@ -23,7 +23,7 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | aria2 process supervision | `aria2-process-manager.ts`, `aria2-config-builder.ts` | `motrix-core/src/aria2.blood` | Port | engine start/status E2E |
 | aria2 JSON-RPC client | `aria2-rpc-client.ts` | `aria2.blood` | Port (HTTP transport) | all task operations |
 | Add HTTP/HTTPS/FTP URL | `create-task-handler.ts` | `tasks.blood` + `/api/tasks` | Port | sandbox E2E (2 MiB download, checksum) |
-| Add magnet / torrent | `create-task-handler.ts`, `bt-*` | `tasks.blood` (`aria2.addUri` / `addTorrent`) | Port (basic) | code path; no local BT fixture in E2E |
+| Add magnet / torrent | `create-task-handler.ts`, `bt-*` | `tasks.blood` + `motrix-bt` (btorrent) | Port (basic) | worker E2E: torrent task enters downloading |
 | Task list + statuses + progress | `TaskStatus`, `translate.ts` | `tasks.blood` (`apply_status`) | Port | E2E list, unit tests |
 | Pause / resume / remove / retry | `task-commands.ts` | `tasks.blood` | Port | API E2E (remove/retry via CLI); pause/resume paths |
 | Pause all / resume all / clear completed | `server/routes/tasks-bulk.ts` | `tasks.blood`, `server.blood` | Port | API routes implemented |
@@ -50,7 +50,7 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | GeoIP peer database | `core/geoip/*` | `motrix-core/src/geoip.blood` | Port (MMDB reader, download, lookup) | `/api/geoip`, CLI `geoip`, unit tests |
 | Media pipeline | `core/media/*` | `motrix-core/src/media.blood` | Port (yt-dlp detect/resolve/download) | CLI `media`, `/api/media` |
 | Legacy v1 import | `core/legacy-import/*` | `motrix-core/src/legacy.blood` | Port (aria2 `download.session` profile) | CLI `legacy detect|import`, `/api/legacy` |
-| Torrent creator | `server/routes/torrent-creator.ts` | `motrix-core/src/torrent.blood` | Port (bencode + SHA-1, file/dir) | CLI `torrent-create`, `/api/torrents/create` |
+| Torrent creator | `server/routes/torrent-creator.ts` | `motrix-core/src/torrent.blood` (btorrent) | Port (hybrid v1+v2, file/dir) | CLI `torrent-create`, `/api/torrents/create` |
 | App auto-update / OS packaging | `electron-builder`, `app-update-service` | `motrix-core/src/{update,hash}.blood`, `packaging/` | Port (manifest check/download + tar.gz/.deb script) | CLI `update`; packaging script |
 | Operator device-code pairing | `operator-admin.ts` | `motrix-core/src/pairing.blood` | Port (code/approve/exchange token) | CLI `pair`, `/api/pair/*` |
 | Dashboard tile layout customisation | `dashboard-layout.ts` | `app.dashboardTiles` setting + BloodUI `dashboard_card` | Port | settings + UI render |
@@ -58,11 +58,13 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 
 ## Known differences
 
-1. **aria2 build.** Upstream bundles a `motrixapp/aria2` fork; the port uses
-   the system `aria2c` (verified 1.37.0). Stock aria2 limits
-   `--max-connection-per-server` to 1–16, so the port clamps that option to 16
-   at launch (the settings schema keeps Motrix's 1–64 range). Upstream's SQLite
-   persistence fork and legacy checkpoint features are not used.
+1. **Engine.** Upstream bundles a `motrixapp/aria2` fork; the port uses the
+   Blood aria2 rewrite (`Coobyk/aria2-blood`, vendored under
+   `blood/packages/aria2`, built as `aria2c`) driven over the same JSON-RPC.
+   It covers HTTP(S) segmented downloads, resume, limits and the aria2 RPC
+   subset; FTP/metalink and BitTorrent are not in it. BitTorrent `.torrent` and
+   magnet tasks run through a `motrix-bt` worker built on
+   `nexxeln/btorrent` (vendored under `blood/packages/btorrent`).
 2. **Transport.** The app talks to aria2 over HTTP JSON-RPC (loopback) rather
    than WebSocket; all needed methods are available. The browser-extension
    bridge is an HTTP polling API (`/api/bridge/*`) rather than the upstream

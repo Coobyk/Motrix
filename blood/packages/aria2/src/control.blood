@@ -1,0 +1,111 @@
+namespace aria2.control
+
+@derive(std.Json)
+pub struct ControlSegment {
+    pub start: u64,
+    pub end: u64,
+    pub done: bool,
+}
+
+@derive(std.Json)
+pub struct ControlFile {
+    pub gid: str,
+    pub url: str,
+    pub out: str,
+    pub totalLength: u64,
+    pub split: u64,
+    pub segments: Vec<ControlSegment>,
+}
+
+pub fn control_path(output_path: str) -> str {
+    "${output_path}.aria2".clone()
+}
+
+pub fn parts_dir(output_path: str) -> str {
+    "${output_path}.aria2.parts".clone()
+}
+
+pub fn part_path(output_path: str, index: u64) -> str {
+    "${parts_dir(output_path)}/$index.part".clone()
+}
+
+pub fn save_control(output_path: str, t: aria2.task.Task) -> bool needs { std.sys.Fs } {
+    let segs = Vec.new<ControlSegment>()
+    for s in t.segments {
+        segs.push(ControlSegment { start: s.start, end: s.end, done: s.done })
+    }
+    let cf = ControlFile {
+        gid: t.gid.clone(),
+        url: t.url.clone(),
+        out: t.out.clone(),
+        totalLength: t.total,
+        split: t.options.split,
+        segments: segs,
+    }
+    let text = std.json.encode(cf)
+    try { std.sys.Fs.write_atomic(control_path(output_path), std.bytes.of_str(text))?; true } catch { _ => false }
+}
+
+pub fn load_control(output_path: str) -> Option<ControlFile> needs { std.sys.Fs } {
+    let path = control_path(output_path)
+    if !(std.sys.Fs.exists(path) ?? false) { return Option.None }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.trim().len() == 0 { return Option.None }
+    try { let cf = std.json.decode<ControlFile>(text)?; Option.Some(cf) } catch { _ => Option.None }
+}
+
+pub fn delete_control(output_path: str) needs { std.sys.Process, std.sys.Fs } {
+    aria2.util.remove_file(control_path(output_path))
+    aria2.util.remove_tree(parts_dir(output_path))
+}
+
+pub fn save_session(path: str, tasks: Vec<aria2.task.Task>) -> bool needs { std.sys.Fs } {
+    if path.len() == 0 { return false }
+    let out = std.bytes.Bytes.new()
+    for t in tasks {
+        if t.status == "complete" || t.status == "error" { continue }
+        out.push_str(t.url.clone())
+        out.push_str("\n")
+        out.push_str("  dir=${t.dir}\n")
+        if t.out.len() > 0 { out.push_str("  out=${t.out}\n") }
+        out.push_str("  split=${t.options.split}\n")
+    }
+    try { std.sys.Fs.write_atomic(path, out.view_of())?; true } catch { _ => false }
+}
+
+pub struct SessionEntry {
+    pub url: str,
+    pub options: aria2.options.Options,
+}
+
+pub fn load_session(path: str) -> Vec<SessionEntry> needs { std.sys.Fs } {
+    let entries = Vec.new<SessionEntry>()
+    if path.len() == 0 || !(std.sys.Fs.exists(path) ?? false) { return entries }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    let cur_url = ""
+    let cur_opts = aria2.options.Options {}
+    let have = false
+    for line in text.lines() {
+        let t = line.trim()
+        if t.len() == 0 || t.starts_with("#") { continue }
+        if line.starts_with(" ") || line.starts_with("\t") {
+            let eq = aria2.util.find_index(t, "=") ?? t.len()
+            if eq < t.len() {
+                let key = t[0..eq]
+                let value = t[eq + 1..t.len()]
+                let _ = aria2.options.apply(mut cur_opts, key.clone(), value.clone())
+            }
+        } else {
+            if have {
+                entries.push(SessionEntry { url: cur_url.clone(), options: cur_opts.clone() })
+            }
+            cur_url = aria2.util.owned(t)
+            cur_opts = aria2.options.Options {}
+            have = true
+        }
+    }
+    if have {
+        entries.push(SessionEntry { url: cur_url, options: cur_opts })
+    }
+    entries
+}

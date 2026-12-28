@@ -1,6 +1,6 @@
 namespace motrix.server
 
-pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.tasks.Tasks, btorrent.device.Device } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/api/health", 1)?

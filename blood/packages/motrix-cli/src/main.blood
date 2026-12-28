@@ -416,7 +416,7 @@ fn close_signals_quiet(move w: std.sys.SignalWatcher) needs { std.sys.Signals } 
     let _ = try { std.sys.SignalWatcher.close(move w)?; () } catch { _ => () }
 }
 
-fn serve_run(args: Vec<str>) -> u8 needs { http.App, http.Client, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Signals, std.sys.Poll, sql.Db } fails { std.sys.IoError, http.RouteConflict } {
+fn serve_run(args: Vec<str>) -> u8 needs { http.App, http.Client, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Signals, std.sys.Poll, sql.Db, std.tasks.Tasks, btorrent.device.Device } fails { std.sys.IoError, http.RouteConflict } {
     let s0 = motrix.core.settings.load()
     let env_bind = match std.sys.Env.var("MOTRIX_WEB_BIND") { .Some(v) => motrix.core.util.owned(v.trim()), .None => "".clone() }
     let bind0 = if has_flag(args.clone(), "--bind") {
@@ -456,7 +456,7 @@ fn serve_run(args: Vec<str>) -> u8 needs { http.App, http.Client, std.sys.Stdio,
     0
 }
 
-fn cmd_torrent(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+fn cmd_torrent(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.tasks.Tasks, btorrent.device.Device } {
     let pos = positional(args.clone())
     let src = motrix.core.util.owned(pos.get_view(0) ?? "")
     if src.len() == 0 { return set_err("usage: motrix torrent-create <path> [--output FILE] [--announce URL] [--piece-length BYTES]") }
@@ -689,7 +689,7 @@ fn cmd_desktop(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.
 }
 
 pub fn main() -> u8 fails { sql.Error } {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.Signals.Live, std.sys.SystemStdio, std.sys.Tty.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.sys.Env.Snapshot, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.Signals.Live, std.sys.SystemStdio, std.sys.Tty.Live, std.sys.Random.Live, std.sys.TlsRoots.Live, std.sys.Env.Snapshot, std.tasks.PoolTasks, btorrent.device.System, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
         let args = std.os.args()
         let cmd = if args.len() > 0 { motrix.core.util.owned(args.get_view(0) ?? "help") } else { "help".clone() }
         let rest = Vec.new<str>()

@@ -3,8 +3,12 @@
 A rewrite of [Motrix](https://github.com/agalwood/Motrix) (v2.7.2, MIT) in
 [Blood](https://blood-lang.org). Motrix is a full-featured download manager
 for HTTP, FTP, BitTorrent and magnet links; this port replaces Electron, React
-and Node with a single Blood workspace while keeping **aria2** as the download
-engine (spawned and driven over JSON-RPC, exactly as upstream does).
+and Node with a single Blood workspace. Downloads use our own Blood
+[aria2 rewrite](https://github.com/Coobyk/aria2-blood) (vendored under
+`blood/packages/aria2`, built as `aria2c` and driven over JSON-RPC exactly as
+upstream does), and BitTorrent uses
+[nexxeln/btorrent](https://github.com/nexxeln/btorrent) (vendored under
+`blood/packages/btorrent`) via the `motrix-bt` worker.
 
 - **Forked from:** `agalwood/Motrix` @ `c96ed0e` (v2.7.2). The original tree
   and history stay on `main` / the `upstream` remote; this branch is the port.
@@ -63,8 +67,12 @@ engine (spawned and driven over JSON-RPC, exactly as upstream does).
   always uses a generated secret.
 - **Security / safety** — URL scheme allow-list (no `file://`), bounded input
   sizes, JSON escaping in API responses, generated aria2 RPC secret.
-- **Torrent creator** — bencode + SHA-1 `.torrent` builder for files and
-  directories (`motrix torrent-create`, `POST /api/torrents/create`).
+- **Torrent creator** — `nexxeln/btorrent` builds hybrid `.torrent` files for
+  files and directories and parses torrent metadata
+  (`motrix torrent-create`, `POST /api/torrents/create`).
+- **BitTorrent downloads** — a `motrix-bt` worker runs `nexxeln/btorrent`
+  sessions for `.torrent` and magnet tasks, writing live progress into the
+  task store (the Blood aria2 engine is HTTP(S)-only).
 - **GeoIP** — MaxMind MMDB reader, database download (`loyalsoldier`,
   `p3terx`, custom URL) and IP lookup (`motrix geoip`, `GET /api/geoip`).
 - **Media pipeline** — `yt-dlp`/`ffmpeg` detection, URL resolution and
@@ -109,15 +117,18 @@ full table):
 
 ## Build and run
 
-Requirements: Blood 0.0.24 (pinned), Clang 16+ (with lld), and **aria2c** on
-`PATH` (tested with 1.37.0). Linux x86_64 is the verified platform.
+Requirements: Blood 0.0.24 (pinned) and Clang 16+ (with lld). The engine
+(`aria2c`) and torrent worker (`motrix-bt`) are built from the vendored Blood
+packages — no system `aria2c` is needed. Linux x86_64 is the verified platform.
 
 ```bash
 cd blood
 blood pkg lock            # once; packages are pinned in package.lock
 blood check
-blood test                # 27 tests (core + headless BloodUI)
+blood test                # 40 tests (core + BloodUI + aria2)
+blood build aria2.cli.main -o ./build/aria2c
 blood build motrix.cli.main -o ./build/motrix
+blood build motrix.cli.bt.main -o ./build/motrix-bt
 blood build motrix.ui.main -o ./build/motrix-ui
 ./build/motrix version
 ./build/motrix-ui         # native desktop app (needs a display)
@@ -201,7 +212,9 @@ blood/
   packages/motrix-core/     settings, paths, db, aria2, tasks, trackers, util + tests
   packages/motrix-server/   HTTP API, JSON-RPC
   packages/motrix-ui/       native BloodUI desktop app (`motrix-ui`)
-  packages/motrix-cli/      the `motrix` binary
+  packages/motrix-cli/      the `motrix` CLI + `motrix-bt` worker
+  packages/aria2/           vendored Coobyk/aria2-blood (GPL-2.0) → `aria2c`
+  packages/btorrent/        vendored nexxeln/btorrent (MIT)
 packaging/                  .desktop files, systemd unit, tar.gz/.deb builder
   scripts/check.sh
 spec/                       port specification package
@@ -216,7 +229,7 @@ Clang 21):
 
 - `blood pkg fetch` — 8 verified dependencies
 - `blood check` — ok
-- `blood test` — 27/27 passing (19 core + 8 headless BloodUI tests)
+- `blood test` — 40/40 passing (core, 8 headless BloodUI, aria2 rewrite)
 - `blood build motrix.cli.main` — builds the `motrix` binary
 - `blood build motrix.ui.main` — builds the `motrix-ui` desktop binary
 - Real E2E: local fixture server → `motrix add` → download completes

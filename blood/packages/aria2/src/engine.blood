@@ -1,0 +1,491 @@
+namespace aria2.engine
+
+pub struct Probe {
+    pub total: u64,
+    pub supports_ranges: bool,
+    pub filename: str,
+    pub url: str,
+    pub status: u16,
+}
+
+fn timeout_of(o: aria2.options.Options) -> http.ClientTimeout {
+    http.ClientTimeout {
+        connect_ms: o.connect_timeout * 1000,
+        headers_ms: o.timeout * 1000,
+        total_ms: o.timeout * 1000,
+        idle_ms: o.timeout * 1000,
+    }
+}
+
+fn auth_header(o: aria2.options.Options) -> Option<str> {
+    if o.http_user.len() == 0 { return Option.None }
+    let raw = "${o.http_user}:${o.http_passwd}"
+    let b = std.bytes.Bytes.new()
+    b.push_str(raw)
+    let encoded = std.enc.base64_str(b.view_of(), std.enc.Base64.Standard)
+    Option.Some("Basic $encoded")
+}
+
+fn build_request0(move r0: http.ClientRequest, o: aria2.options.Options, range: Option<(u64, u64)>, max_bytes: u64) -> Option<http.ClientRequest> {
+    let req = r0.with_timeout(timeout_of(o.clone())).with_max_response_bytes(max_bytes)
+    req = try { req.with_header("user-agent", o.user_agent.clone())? } catch { _ => return Option.None }
+    if o.referer.len() > 0 {
+        req = try { req.with_header("referer", o.referer.clone())? } catch { _ => return Option.None }
+    }
+    for h in o.headers {
+        let colon = aria2.util.find_index(h, ":") ?? h.len()
+        if colon > 0 && colon < h.len() {
+            let name = aria2.util.owned(h[0..colon].trim())
+            let value = aria2.util.owned(h[colon + 1..h.len()].trim())
+            req = try { req.with_header(name, value)? } catch { _ => return Option.None }
+        }
+    }
+    match range {
+        .Some((s, e)) => {
+            if e > s {
+                req = try { req.with_header("range", "bytes=$s-${e - 1}")? } catch { _ => return Option.None }
+            }
+        }
+        .None => {}
+    }
+    match auth_header(o) {
+        .Some(a) => { req = try { req.with_header("authorization", a)? } catch { _ => return Option.None } }
+        .None => {}
+    }
+    Option.Some(req)
+}
+
+fn get_request(url: str, o: aria2.options.Options, range: Option<(u64, u64)>, max_bytes: u64) -> Option<http.ClientRequest> {
+    build_request0(http.ClientRequest.get(url), o, range, max_bytes)
+}
+
+fn head_request(url: str, o: aria2.options.Options) -> Option<http.ClientRequest> {
+    build_request0(http.ClientRequest.head(url), o, .None, 65536)
+}
+
+fn parse_content_range_total(v: str) -> u64 {
+    match aria2.util.last_index(v, "/") {
+        .Some(i) => aria2.util.parse_u64_opt(v[i + 1..v.len()].trim()) ?? 0,
+        .None => 0,
+    }
+}
+
+fn apply_headers_to_probe(orig: Probe, resp: http.ClientResponse) -> Probe {
+    let out = Probe {
+        status: resp.status,
+        total: orig.total,
+        supports_ranges: orig.supports_ranges,
+        filename: orig.filename.clone(),
+        url: if resp.url.len() > 0 { resp.url.clone() } else { orig.url.clone() },
+    }
+    match resp.header("content-disposition") {
+        .Some(v) => match aria2.util.content_disposition_name(v) {
+            .Some(name) => { out.filename = name }
+            .None => {}
+        },
+        .None => {}
+    }
+    match resp.header("accept-ranges") {
+        .Some(v) => {
+            if std.text.lower(v).contains("bytes") { out.supports_ranges = true }
+        }
+        .None => {}
+    }
+    match resp.header("content-length") {
+        .Some(v) => {
+            let n = aria2.util.parse_size(v) ?? 0
+            if n > 0 { out.total = n }
+        }
+        .None => {}
+    }
+    out
+}
+
+pub fn probe(url: str, o: aria2.options.Options) -> Probe needs { http.Client } {
+    let res = Probe {
+        total: 0,
+        supports_ranges: false,
+        filename: aria2.util.url_basename(url),
+        url: url.clone(),
+        status: 0,
+    }
+    // 1. HEAD
+    let head_req = head_request(url, o.clone())
+    if head_req is .Some(req) {
+        let resp: Option<http.ClientResponse> = try {
+            Option.Some(http.execute_with_redirects(req, http.RedirectConfig {})?)
+        } catch { _ => Option.None }
+        if resp is .Some(r) {
+            res = apply_headers_to_probe(res, r)
+        }
+    }
+    if res.status >= 400 { return res }
+    // 2. Confirm Range support with a tiny ranged GET (some servers ignore Range
+    //    even when they advertise Accept-Ranges).
+    if res.total == 0 || res.supports_ranges {
+        let probe_req = get_request(url, o.clone(), .Some((0, 1)), 65536)
+        if probe_req is .Some(req) {
+            let resp: Option<http.ClientResponse> = try {
+                Option.Some(http.execute_with_redirects(req, http.RedirectConfig {})?)
+            } catch { _ => Option.None }
+            match resp {
+                .Some(r) => {
+                    res = apply_headers_to_probe(res, r.clone())
+                    if r.status == 206 {
+                        res.supports_ranges = true
+                        match r.header("content-range") {
+                            .Some(v) => {
+                                let total = parse_content_range_total(v)
+                                if total > 0 { res.total = total }
+                            }
+                            .None => {}
+                        }
+                    } else if r.status == 200 {
+                        res.supports_ranges = false
+                    }
+                }
+                .None => res.supports_ranges = false,
+            }
+        }
+    }
+    res
+}
+
+pub struct SegResult {
+    pub ok: bool,
+    pub bytes: u64,
+    pub error_code: i64,
+    pub message: str,
+}
+
+fn is_retryable_status(status: u16) -> bool {
+    status == 408 || status == 429 || status >= 500
+}
+
+fn download_range(url: str, o: aria2.options.Options, start: u64, end: u64, use_range: bool, out_path: str, index: u64) -> SegResult needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let want = end - start
+    let path = aria2.control.part_path(out_path, index)
+    let max_bytes = if want > 0 { want + 1048576 } else { 8 * 1024 * 1024 }
+    let range: Option<(u64, u64)> = if use_range { Option.Some((start, end)) } else { Option.None }
+    let attempts = if o.max_tries < 1 { 1 } else { o.max_tries }
+    let attempt: u64 = 0
+    let last_message = "".clone()
+    let last_code: i64 = 1
+    while attempt < attempts {
+        attempt = attempt + 1
+        match get_request(url, o.clone(), range, max_bytes) {
+            .None => {
+                last_message = "invalid request headers".clone()
+                last_code = 1
+            }
+            .Some(req) => {
+                let resp: Option<http.ClientResponse> = try {
+                    Option.Some(http.execute_with_redirects(req, http.RedirectConfig {})?)
+                } catch { _ => Option.None }
+                match resp {
+                    .None => {
+                        last_message = "network error".clone()
+                        last_code = 1
+                    }
+                    .Some(r) => {
+                        if r.status == 206 || r.status == 200 {
+                            let bytes = r.bytes()
+                            if use_range && r.status == 200 && want > 0 {
+                                // Server ignored Range: signal caller to fall back.
+                                return SegResult { ok: false, bytes: 0, error_code: -1, message: "range-ignored".clone() }
+                            }
+                            let got = bytes.len
+                            if want > 0 && got != want {
+                                last_message = "short read".clone()
+                                last_code = 1
+                            } else {
+                                let copied = Vec.new<u8>()
+                                copied.push_bytes(bytes)
+                                let wrote = try { std.sys.Fs.write(path.clone(), copied)?; true } catch { _ => false }
+                                if wrote {
+                                    return SegResult { ok: true, bytes: got, error_code: 0, message: "".clone() }
+                                }
+                                last_message = "could not write output file".clone()
+                                last_code = 1
+                            }
+                        } else if is_retryable_status(r.status) {
+                            last_message = "HTTP ${r.status}".clone()
+                            last_code = 3
+                        } else {
+                            return SegResult { ok: false, bytes: 0, error_code: 3, message: "HTTP ${r.status}".clone() }
+                        }
+                    }
+                }
+            }
+        }
+        if attempt < attempts && o.retry_wait > 0 {
+            std.time.sleep(std.time.millis((o.retry_wait * 1000).to_i64()))
+        }
+    }
+    SegResult { ok: false, bytes: 0, error_code: last_code, message: last_message }
+}
+
+pub fn assemble(out_path: str, segment_count: u64) needs { std.sys.Fs } {
+    let f = std.sys.Fs.open(out_path, std.sys.OpenHow.Truncate) ?? return
+    let i: u64 = 0
+    while i < segment_count {
+        let part = aria2.control.part_path(out_path, i)
+        let bytes = try { std.sys.Fs.read(part)? } catch { _ => Vec.new<u8>() }
+        let _ = try { std.sys.Fs.write_all(f, bytes.view_of())?; () } catch { _ => () }
+        i = i + 1
+    }
+    std.sys.Fs.close_quiet(move f)
+}
+
+pub fn single_stream(out_path: str, url: str, o: aria2.options.Options, total: u64) -> SegResult needs { http.Client, std.sys.Fs, std.sys.Clock } {
+    let max_bytes = if total > 0 { total + 1048576 } else { 2 * 1024 * 1024 * 1024 }
+    let attempts = if o.max_tries < 1 { 1 } else { o.max_tries }
+    let attempt: u64 = 0
+    let last_message = "".clone()
+    let last_code: i64 = 1
+    while attempt < attempts {
+        attempt = attempt + 1
+        match get_request(url, o.clone(), .None, max_bytes) {
+            .None => { last_message = "invalid request headers".clone(); last_code = 1 }
+            .Some(req) => {
+                let resp: Option<http.ClientResponse> = try {
+                    Option.Some(http.execute_with_redirects(req, http.RedirectConfig {})?)
+                } catch { _ => Option.None }
+                match resp {
+                    .None => { last_message = "network error".clone(); last_code = 1 }
+                    .Some(r) => {
+                        if r.status == 200 {
+                            let bytes = r.bytes()
+                            let got = bytes.len
+                            let copied = Vec.new<u8>()
+                            copied.push_bytes(bytes)
+                            let wrote = try { std.sys.Fs.write(out_path.clone(), copied)?; true } catch { _ => false }
+                            if wrote { return SegResult { ok: true, bytes: got, error_code: 0, message: "".clone() } }
+                            last_message = "could not write output file".clone()
+                            last_code = 1
+                        } else if is_retryable_status(r.status) {
+                            last_message = "HTTP ${r.status}".clone()
+                            last_code = 3
+                        } else {
+                            return SegResult { ok: false, bytes: 0, error_code: 3, message: "HTTP ${r.status}".clone() }
+                        }
+                    }
+                }
+            }
+        }
+        if attempt < attempts && o.retry_wait > 0 {
+            std.time.sleep(std.time.millis((o.retry_wait * 1000).to_i64()))
+        }
+    }
+    SegResult { ok: false, bytes: 0, error_code: last_code, message: last_message }
+}
+
+fn effective_limit(o: aria2.options.Options, state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>) -> u64 {
+    if o.max_download_limit > 0 { return o.max_download_limit }
+    let global = aria2.manager.global_options(state)
+    if global.max_overall_download_limit > 0 {
+        let active = aria2.manager.active_count(state)
+        let n = if active < 1 { 1 } else { active }
+        let per = global.max_overall_download_limit / n
+        if per < 1 { 1 } else { per }
+    } else {
+        0
+    }
+}
+
+fn pick_filename(o: aria2.options.Options, probe_filename: str, out_path_probe: str) -> str {
+    if o.out.len() > 0 { return aria2.util.sanitize_name(o.out.clone()) }
+    if probe_filename.len() > 0 { return aria2.util.sanitize_name(probe_filename) }
+    aria2.util.sanitize_name(aria2.util.url_basename(out_path_probe))
+}
+
+fn with_suffix(name: str, n: u64) -> str {
+    let dot = aria2.util.last_index(name, ".")
+    let base = match dot { .Some(i) => name[0..i], .None => name }
+    let ext = match dot { .Some(i) => name[i..name.len()], .None => "" }
+    "$base.$n$ext"
+}
+
+fn pick_free_name(dir: str, name: str, o: aria2.options.Options, resuming: bool) -> str needs { std.sys.Fs } {
+    let candidate = std.path.join(dir, name)
+    if !aria2.util.exists(candidate) || resuming || o.allow_overwrite { return aria2.util.owned(name) }
+    if !o.auto_file_renaming { return aria2.util.owned(name) }
+    let n: u64 = 1
+    while n < 10000 {
+        let alt = with_suffix(name, n)
+        if !aria2.util.exists(std.path.join(dir, alt.clone())) {
+            return alt
+        }
+        n = n + 1
+    }
+    aria2.util.owned(name)
+}
+
+pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, task: aria2.task.Task) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
+    let gid = task.gid.clone()
+    let o = task.options.clone()
+    let _ = aria2.util.ensure_dir(o.dir.clone())
+    let p = probe(task.url.clone(), o.clone())
+    if p.status == 404 || p.status == 403 || p.status == 401 || p.status == 410 {
+        aria2.manager.set_status(state, gid, "error".clone(), 3, "HTTP ${p.status}")
+        return
+    }
+    let total = p.total
+    let supports_ranges = p.supports_ranges
+    let name0 = pick_filename(o.clone(), p.filename.clone(), p.url.clone())
+    // Resume detection
+    let out_probe = std.path.join(o.dir.clone(), name0.clone())
+    let existing_control = aria2.control.load_control(out_probe)
+    let mut_resuming = false
+    let mut_segments = Vec.new<aria2.task.Segment>()
+    match existing_control {
+        .Some(cf) => {
+            if cf.totalLength == total && cf.segments.len() > 0 && aria2.util.exists(aria2.control.parts_dir(out_probe)) {
+                mut_resuming = true
+                for s in cf.segments {
+                    let done = s.done && aria2.util.exists(aria2.control.part_path(out_probe, mut_segments.len()))
+                    mut_segments.push(aria2.task.Segment { start: s.start, end: s.end, done })
+                }
+            }
+        }
+        .None => {}
+    }
+    let name = pick_free_name(o.dir.clone(), name0, o.clone(), mut_resuming)
+    let out_path = std.path.join(o.dir.clone(), name.clone())
+    if !mut_resuming {
+        if total == 0 {
+            // Unknown length: single stream download.
+            let _ = aria2.util.ensure_dir(o.dir.clone())
+            let _ = aria2.manager.set_resolved(state, gid, name.clone(), 0, Vec.new<aria2.task.Segment>(), p.url.clone())
+            let r = single_stream(out_path.clone(), p.url.clone(), o.clone(), 0)
+            if r.ok {
+                aria2.manager.update_progress(state, gid, r.bytes, 0, 1)
+                aria2.manager.set_status(state, gid, "complete".clone(), 0, "")
+            } else {
+                aria2.manager.set_status(state, gid, "error".clone(), r.error_code, r.message)
+            }
+            return
+        }
+        let split = aria2.options.Options { split: if supports_ranges { o.split } else { 1 }, ..o.clone() }
+        let plan = aria2.task.plan_segments(total, split.split, supports_ranges)
+        mut_segments = plan
+    }
+    let seg_count = mut_segments.len()
+    let _ = aria2.util.ensure_dir(aria2.control.parts_dir(out_path.clone()))
+    let _ = aria2.manager.set_resolved(state, gid, name.clone(), total, mut_segments.clone(), p.url.clone())
+    let _ = aria2.control.save_control(out_path.clone(), aria2.task.Task { out: name.clone(), total, segments: mut_segments.clone(), url: p.url.clone(), ..task.clone() })
+    // Determine concurrency
+    let max_conn = if o.max_connection_per_server < 1 { 1 } else { o.max_connection_per_server }
+    let concurrency = if seg_count < max_conn { seg_count } else { max_conn }
+    let use_range = supports_ranges && seg_count >= 1
+    if o.file_allocation == "prealloc" {
+        let f: Option<std.os.Fd> = try { Option.Some(std.sys.Fs.open(out_path.clone(), std.sys.OpenHow.Truncate)?) } catch { _ => Option.None }
+        match f {
+            .Some(fd) => std.sys.Fs.close_quiet(move fd),
+            .None => {}
+        }
+    }
+    let limit = effective_limit(o.clone(), state)
+    let segs = mut_segments.clone()
+    let initial_bytes: u64 = 0
+    for s0 in segs.clone() { if s0.done { initial_bytes = initial_bytes + (s0.end - s0.start) } }
+    let done_atomic = std.sync.Atomic.new<u64>(initial_bytes)
+    let result: std.Result<Vec<u64>, str> = std.tasks.all_n<u64, str>(seg_count, concurrency, |i: u64| -> std.Result<u64, str> {
+        let seg = segs.get(i) ?? return .Ok(0)
+        if seg.done { return .Ok(seg.end - seg.start) }
+        if aria2.manager.is_cancelled(state, gid) { return .Err("cancelled") }
+        if aria2.manager.is_pause_requested(state, gid) { return .Err("paused") }
+        let started = aria2.util.now_ms()
+        let r = download_range(p.url.clone(), o.clone(), seg.start, seg.end, use_range, out_path.clone(), i)
+        if !r.ok {
+            if r.error_code == -1 { return .Err("range-ignored") }
+            return .Err("${r.error_code}:${r.message}")
+        }
+        if limit > 0 {
+            let want_ms = ((r.bytes * 1000) / limit).to_i64()
+            let elapsed = aria2.util.now_ms() - started
+            if want_ms > elapsed {
+                std.time.sleep(std.time.millis(want_ms - elapsed))
+            }
+        }
+        // progress
+        let _ = done_atomic.fetch_add(r.bytes, std.sync.Ordering.AcqRel)
+        let mut_done = done_atomic.load(std.sync.Ordering.Acquire)
+        aria2.manager.update_progress(state, gid, mut_done, 0, concurrency)
+        if !o.quiet {
+            match aria2.manager.get(state, gid.clone()) {
+                .Some(t) => {
+                    let pct = if t.total > 0 { (t.completed * 100) / t.total } else { 0 }
+                    let line = "[#${t.gid[0..6]}] $pct% ${aria2.util.format_bytes(t.completed)}/${aria2.util.format_bytes(t.total)} ${aria2.util.format_speed(t.speed)} ${t.out}\n"
+                    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(line))
+                }
+                .None => {}
+            }
+        }
+        if aria2.manager.is_pause_requested(state, gid) { return .Err("paused") }
+        if aria2.manager.is_cancelled(state, gid) { return .Err("cancelled") }
+        .Ok(r.bytes)
+    })
+    match result {
+        .Ok(_) => {}
+        .Err(e) => {
+            if aria2.manager.is_cancelled(state, gid) {
+                return
+            }
+            if e == "paused" {
+                aria2.manager.set_status(state, gid, "paused".clone(), 0, "")
+                return
+            }
+            if e == "range-ignored" {
+                let r = single_stream(out_path.clone(), p.url.clone(), o.clone(), total)
+                if r.ok {
+                    aria2.manager.update_progress(state, gid, r.bytes, 0, 1)
+                    let _ = aria2.control.delete_control(out_path.clone())
+                    aria2.manager.set_status(state, gid, "complete".clone(), 0, "")
+                } else {
+                    aria2.manager.set_status(state, gid, "error".clone(), r.error_code, r.message)
+                }
+                return
+            }
+            let code: i64 = 1
+            let msg = e.clone()
+            let sep = aria2.util.find_index(e, ":")
+            if sep is .Some(pos) {
+                let c = aria2.util.parse_i64_opt(e[0..pos]) ?? 1
+                let m = e[pos + 1..e.len()]
+                aria2.manager.set_status(state, gid, "error".clone(), c, m.clone())
+                return
+            }
+            aria2.manager.set_status(state, gid, "error".clone(), code, msg)
+            return
+        }
+    }
+    if aria2.manager.is_cancelled(state, gid) { return }
+    if aria2.manager.is_pause_requested(state, gid) {
+        aria2.manager.set_status(state, gid, "paused".clone(), 0, "")
+        return
+    }
+    assemble(out_path.clone(), seg_count)
+    let _ = aria2.control.delete_control(out_path.clone())
+    aria2.manager.update_progress(state, gid, total, 0, 0)
+    aria2.manager.set_status(state, gid, "complete".clone(), 0, "")
+}
+
+pub fn worker_loop(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, stop_when_idle: bool) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
+    loop {
+        if aria2.manager.shutdown_requested(state) { return }
+        match aria2.manager.take_next(state) {
+            .Some(task) => run_task(state, task),
+            .None => {
+                if stop_when_idle {
+                    let (active, waiting) = aria2.manager.finished_count(state)
+                    if active == 0 && waiting == 0 {
+                        aria2.manager.request_shutdown(state)
+                        return
+                    }
+                }
+                std.time.sleep(std.time.millis(100))
+            }
+        }
+    }
+}

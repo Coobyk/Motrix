@@ -1,0 +1,304 @@
+namespace aria2.util
+
+pub fn owned(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    b.to_str() ?? ""
+}
+
+pub fn now_ms() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1_000_000
+}
+
+pub fn hex_encode(bytes: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for b in bytes {
+        let hi = (b >> 4) & 15
+        let lo = b & 15
+        out.push_byte(digits.byte(hi.to_u64()))
+        out.push_byte(digits.byte(lo.to_u64()))
+    }
+    out.to_str() ?? ""
+}
+
+pub fn random_hex(n_bytes: u64) -> str needs { std.sys.Clock } {
+    let seed = std.time.wall_ns().to_u64() ^ 0x9e3779b97f4a7c15
+    let rng = std.rand.seeded(seed)
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < n_bytes {
+        let v = rng.next()
+        out.push_byte((v & 0xff).to_u8())
+        i = i + 1
+    }
+    hex_encode(out.view_of())
+}
+
+pub fn new_gid() -> str needs { std.sys.Clock } {
+    random_hex(8)
+}
+
+pub fn json_str(s: str) -> str {
+    std.json.encode(s)
+}
+
+pub fn parse_u64_opt(s: str) -> Option<u64> {
+    let t = s.trim()
+    if t.len() == 0 { return .None }
+    try { let v = std.num.parse_u64(t)?; Option.Some(v) } catch { _ => .None }
+}
+
+pub fn parse_i64_opt(s: str) -> Option<i64> {
+    let t = s.trim()
+    if t.len() == 0 { return .None }
+    try { let v = std.num.parse_i64(t)?; Option.Some(v) } catch { _ => .None }
+}
+
+pub fn parse_bool(s: str) -> Option<bool> {
+    match std.text.lower(s.trim()) {
+        "true" | "1" | "yes" | "on" => Option.Some(true),
+        "false" | "0" | "no" | "off" => Option.Some(false),
+        _ => Option.None,
+    }
+}
+
+pub fn parse_size(s: str) -> Option<u64> {
+    let t = s.trim()
+    if t.len() == 0 { return Option.None }
+    let last = t.byte(t.len() - 1)
+    let mult: u64 = 1
+    let end: u64 = t.len()
+    if last == 107 || last == 75 {
+        mult = 1024
+        end = t.len() - 1
+    } else if last == 109 || last == 77 {
+        mult = 1024 * 1024
+        end = t.len() - 1
+    } else if last == 103 || last == 71 {
+        mult = 1024 * 1024 * 1024
+        end = t.len() - 1
+    }
+    match parse_u64_opt(t[0..end]) {
+        .Some(n) => Option.Some(n * mult),
+        .None => Option.None,
+    }
+}
+
+pub fn format_bytes(n: u64) -> str {
+    if n < 1024 { return "$n B" }
+    let units = ["KiB", "MiB", "GiB", "TiB", "PiB"]
+    let unit_value: f64 = n.to_f64()
+    let idx: u64 = 0
+    while idx < units.len() && unit_value >= 1024.0 {
+        unit_value = unit_value / 1024.0
+        idx = idx + 1
+    }
+    let scaled = unit_value * 10.0
+    let rounded = (scaled + 0.5).to_i64().to_f64() / 10.0
+    let text = std.text.show(rounded)
+    "$text ${units[idx - 1]}".clone()
+}
+
+pub fn format_speed(n: u64) -> str {
+    if n == 0 { return "0B/s".clone() }
+    "${format_bytes(n)}/s"
+}
+
+pub fn find_index(s: str, needle: str) -> Option<u64> {
+    try { let v = s.find(needle)?; Option.Some(v) } catch { _ => Option.None }
+}
+
+pub fn last_index(s: str, needle: str) -> Option<u64> {
+    let n = needle.len()
+    if n == 0 || n > s.len() { return .None }
+    let i = s.len() - n
+    loop {
+        if s.is_char_boundary(i) && s[i..i + n] == needle { return Option.Some(i) }
+        if i == 0 { return .None }
+        i = i - 1
+    }
+}
+
+fn hex_val(c: u8) -> i64 {
+    if c >= 48 && c <= 57 { return (c - 48).to_i64() }
+    if c >= 97 && c <= 102 { return (c - 87).to_i64() }
+    if c >= 65 && c <= 70 { return (c - 55).to_i64() }
+    -1
+}
+
+pub fn percent_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 37 && i + 2 < s.len() {
+            let hi = hex_val(s.byte(i + 1))
+            let lo = hex_val(s.byte(i + 2))
+            if hi >= 0 && lo >= 0 {
+                out.push_byte((hi * 16 + lo).to_u8())
+                i = i + 3
+                continue
+            }
+        }
+        out.push_byte(c)
+        i = i + 1
+    }
+    out.to_str() ?? ""
+}
+
+pub fn url_basename(url: str) -> str {
+    let clean = match find_index(url, "#") { .Some(i) => url[0..i], .None => url }
+    let clean = match find_index(clean, "?") { .Some(i) => clean[0..i], .None => clean }
+    let scheme_end = match find_index(clean, "://") { .Some(i) => i + 3, .None => 0 }
+    let path_start = match find_index(clean[scheme_end..clean.len()], "/") { .Some(i) => scheme_end + i, .None => clean.len() }
+    let path = if path_start < clean.len() { clean[path_start + 1..clean.len()] } else { "" }
+    if path.len() == 0 { return "index.html".clone() }
+    let slash = last_index(path, "/") ?? path.len()
+    let base = if slash < path.len() { path[slash + 1..path.len()] } else { path }
+    if base.len() == 0 { return "index.html".clone() }
+    percent_decode(base)
+}
+
+pub fn sanitize_name(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < name.len() {
+        let c = name.byte(i)
+        if c == 47 || c == 92 || c == 0 { out.push_byte(95) } else { out.push_byte(c) }
+        i = i + 1
+    }
+    let cleaned = out.to_str() ?? ""
+    if cleaned.len() == 0 || cleaned == "." || cleaned.starts_with("..") {
+        return "index.html".clone()
+    }
+    cleaned
+}
+
+pub fn content_disposition_name(header: str) -> Option<str> {
+    let lower = std.text.lower(header)
+    match find_index(lower.clone(), "filename*=") {
+        .Some(pos) => {
+            let rest = owned(header[pos + 10..header.len()].trim())
+            let value = match find_index(rest.clone(), "\"") {
+                .Some(q) => owned(rest[q + 1..rest.len()]),
+                .None => rest.clone(),
+            }
+            let v = match find_index(value.clone(), ";") {
+                .Some(i) => owned(value[0..i].trim()),
+                .None => owned(value.trim()),
+            }
+            let raw = match find_index(v.clone(), "''") {
+                .Some(i) => owned(v[i + 2..v.len()]),
+                .None => v.clone(),
+            }
+            let decoded = percent_decode(raw.trim())
+            if decoded.len() == 0 { return Option.None }
+            return Option.Some(sanitize_name(decoded))
+        }
+        .None => {}
+    }
+    match find_index(lower, "filename=") {
+        .Some(pos) => {
+            let rest = owned(header[pos + 9..header.len()].trim())
+            let v = if rest.starts_with("\"") {
+                let inner = owned(rest[1..rest.len()])
+                match find_index(inner.clone(), "\"") {
+                    .Some(end) => owned(inner[0..end]),
+                    .None => inner,
+                }
+            } else {
+                match find_index(rest.clone(), ";") {
+                    .Some(end) => owned(rest[0..end]),
+                    .None => rest,
+                }
+            }
+            let trimmed = owned(v.trim())
+            if trimmed.len() == 0 { return Option.None }
+            Option.Some(sanitize_name(percent_decode(trimmed)))
+        }
+        .None => Option.None,
+    }
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+pub fn ensure_dir(path: str) -> bool needs { std.sys.Fs } {
+    if exists(path) { return true }
+    let _ = try { std.sys.Fs.make_dir_all(path)?; () } catch { _ => () }
+    exists(path)
+}
+
+pub fn remove_tree(path: str) needs { std.sys.Process } {
+    let c = std.sys.command("rm".clone())
+    std.sys.arg(mut c, "-rf".clone())
+    std.sys.arg(mut c, path)
+    let _ = try { let _ = std.sys.Process.run(c)?; () } catch { _ => () }
+}
+
+pub fn remove_file(path: str) needs { std.sys.Process } {
+    let c = std.sys.command("rm".clone())
+    std.sys.arg(mut c, "-f".clone())
+    std.sys.arg(mut c, path)
+    let _ = try { let _ = std.sys.Process.run(c)?; () } catch { _ => () }
+}
+
+pub fn val_get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    try { let x = std.json.Value.get(v, key)?; Option.Some(x) } catch { _ => Option.None }
+}
+
+pub fn val_at(v: std.json.Value, i: u64) -> Option<std.json.Value> {
+    try { let x = std.json.Value.at(v, i)?; Option.Some(x) } catch { _ => Option.None }
+}
+
+pub fn val_len(v: std.json.Value) -> u64 {
+    std.json.Value.len(v)
+}
+
+pub fn val_str(v: std.json.Value, key: str) -> Option<str> {
+    match val_get(v, key) {
+        .Some(x) => x.as_str(),
+        .None => .None,
+    }
+}
+
+pub fn val_u64(v: std.json.Value, key: str) -> u64 {
+    match val_get(v, key) {
+        .Some(x) => match x.as_u64() {
+            .Some(n) => n,
+            .None => match x.as_str() {
+                .Some(s) => parse_u64_opt(s) ?? 0,
+                .None => 0,
+            },
+        },
+        .None => 0,
+    }
+}
+
+pub fn val_i64(v: std.json.Value, key: str) -> i64 {
+    match val_get(v, key) {
+        .Some(x) => match x.as_i64() {
+            .Some(n) => n,
+            .None => match x.as_str() {
+                .Some(s) => parse_i64_opt(s) ?? 0,
+                .None => 0,
+            },
+        },
+        .None => 0,
+    }
+}
+
+pub fn val_bool(v: std.json.Value, key: str) -> bool {
+    match val_get(v, key) {
+        .Some(x) => match x.as_bool() {
+            .Some(b) => b,
+            .None => match x.as_str() {
+                .Some(s) => parse_bool(s) ?? false,
+                .None => false,
+            },
+        },
+        .None => false,
+    }
+}

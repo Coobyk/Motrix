@@ -1,0 +1,29 @@
+namespace aria2.server
+
+fn json_response(status: u16, body: str) -> http.Response {
+    http.Response.text(status, body.clone()).with_content_type("application/json; charset=utf-8")
+}
+
+pub layer RpcApp(move state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>): http.App needs { std.sys.Clock, std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Post, "/jsonrpc", 0)?
+        b.add(.Get, "/jsonrpc", 1)?
+        b.add(.Get, "/", 2)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        match req.route_id {
+            0 => {
+                let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                let reply = aria2.rpc.dispatch(state, body.clone())
+                json_response(200, reply.body)
+            }
+            1 => json_response(405, "{\"error\":\"use POST /jsonrpc\"}"),
+            2 => http.Response.text(200, "aria2 1.37.0 (Blood rewrite) — JSON-RPC at POST /jsonrpc\n"),
+            _ => http.Response.status(404),
+        }
+    }
+}

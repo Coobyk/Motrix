@@ -1,0 +1,465 @@
+namespace aria2.manager
+
+pub struct Manager {
+    pub global: aria2.options.Options,
+    pub tasks: Vec<aria2.task.Task>,
+    pub session_id: str,
+    pub session_path: str,
+    pub shutdown: bool,
+}
+
+pub fn new_shared(global: aria2.options.Options, session_path: str) -> std.sync.Shared<std.sync.Mutex<Manager>> needs { std.sys.Clock } {
+    let m = Manager {
+        global: global.clone(),
+        tasks: Vec.new<aria2.task.Task>(),
+        session_id: aria2.util.random_hex(8),
+        session_path: session_path.clone(),
+        shutdown: false,
+    }
+    std.sync.Shared.new_mutex<Manager>(m)
+}
+
+pub fn clone_state(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> std.sync.Shared<std.sync.Mutex<Manager>> {
+    state.share()
+}
+
+pub fn valid_url(u: str) -> bool {
+    let lower = std.text.lower(u.trim())
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+pub fn add_uri(state: std.sync.Shared<std.sync.Mutex<Manager>>, urls: Vec<str>, patch: aria2.options.Options, paused: bool) -> str needs { std.sys.Clock } {
+    let valid = Vec.new<str>()
+    for u in urls {
+        let t = u.trim()
+        if valid_url(t) { valid.push(aria2.util.owned(t)) }
+    }
+    if valid.len() == 0 { return "".clone() }
+    let gid = aria2.util.new_gid()
+    let task = std.sync.Shared.with_mutex(state, |mut m: Manager| -> aria2.task.Task {
+        let opts = merge_options(m.global.clone(), patch.clone())
+        let mut_task = aria2.task.new_task(gid.clone(), valid.clone(), opts)
+        if paused { mut_task.status = "paused".clone() }
+        m.tasks.push(mut_task.clone())
+        mut_task
+    })
+    let _ = task
+    gid
+}
+
+pub fn merge_options(base: aria2.options.Options, patch: aria2.options.Options) -> aria2.options.Options {
+    let o = base.clone()
+    if patch.dir != "." { o.dir = patch.dir.clone() }
+    if patch.out.len() > 0 { o.out = patch.out.clone() }
+    o.split = patch.split
+    o.min_split_size = patch.min_split_size
+    o.max_connection_per_server = patch.max_connection_per_server
+    o.max_tries = patch.max_tries
+    o.retry_wait = patch.retry_wait
+    o.connect_timeout = patch.connect_timeout
+    o.timeout = patch.timeout
+    o.max_download_limit = patch.max_download_limit
+    o.file_allocation = patch.file_allocation.clone()
+    o.continue_download = patch.continue_download
+    o.allow_overwrite = patch.allow_overwrite
+    o.auto_file_renaming = patch.auto_file_renaming
+    o.user_agent = patch.user_agent.clone()
+    o.referer = patch.referer.clone()
+    if patch.headers.len() > 0 { o.headers = patch.headers.clone() }
+    o.http_user = patch.http_user.clone()
+    o.http_passwd = patch.http_passwd.clone()
+    o.checksum = patch.checksum.clone()
+    o
+}
+
+pub fn snapshot(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> Vec<aria2.task.Task> {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> Vec<aria2.task.Task> { m.tasks.clone() })
+}
+
+pub fn get(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> Option<aria2.task.Task> {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> Option<aria2.task.Task> {
+        for t in m.tasks {
+            if t.gid == gid { return Option.Some(t.clone()) }
+        }
+        Option.None
+    })
+}
+
+pub fn global_options(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> aria2.options.Options {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> aria2.options.Options { m.global.clone() })
+}
+
+pub fn active_count(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> u64 {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> u64 {
+        let n: u64 = 0
+        for t in m.tasks { if t.status == "active" { n = n + 1 } }
+        n
+    })
+}
+
+pub fn take_next(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> Option<aria2.task.Task> needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> Option<aria2.task.Task> {
+        let active: u64 = 0
+        for t in m.tasks { if t.status == "active" { active = active + 1 } }
+        if active >= m.global.max_concurrent_downloads { return Option.None }
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return Option.None
+            if t.status == "waiting" && !t.pause_requested {
+                let updated = t.clone()
+                updated.status = "active".clone()
+                updated.updated_at = aria2.util.now_ms()
+                let slice = m.tasks.items.slice_mut(i, i + 1)
+                slice[0] = updated.clone()
+                return Option.Some(updated)
+            }
+            i = i + 1
+        }
+        Option.None
+    })
+}
+
+fn mutate_by_gid(mut m: Manager, gid: str, op: str, extra: u64, text: str) -> bool needs { std.sys.Clock } {
+    let i: u64 = 0
+    while i < m.tasks.len() {
+        let t = m.tasks.get(i) ?? return false
+        if t.gid == gid {
+            let updated = t.clone()
+            if op == "pause" {
+                if updated.status == "waiting" || updated.status == "paused" {
+                    updated.status = "paused".clone()
+                } else if updated.status == "active" {
+                    updated.pause_requested = true
+                }
+            } else if op == "unpause" {
+                if updated.status == "paused" {
+                    updated.status = "waiting".clone()
+                    updated.pause_requested = false
+                } else if updated.status == "active" {
+                    updated.pause_requested = false
+                }
+            } else if op == "remove" {
+                updated.status = "removed".clone()
+                updated.cancel_requested = true
+                updated.pause_requested = false
+                updated.speed = 0
+            } else if op == "status" {
+                updated.status = text.clone()
+                if text == "complete" || text == "error" || text == "paused" {
+                    updated.speed = 0
+                    updated.connections = 0
+                }
+                if text == "active" { updated.pause_requested = false }
+                if text == "error" && extra > 0 { updated.error_code = extra.to_i64() }
+                if text == "error" && extra == 0 { updated.error_code = 1 }
+            } else if op == "error" {
+                updated.status = "error".clone()
+                updated.error_code = extra.to_i64()
+                updated.error_message = text.clone()
+                updated.speed = 0
+                updated.connections = 0
+            } else if op == "resolved" {
+                updated.out = text.clone()
+                updated.total = extra
+                updated.resolved = true
+            }
+            updated.updated_at = aria2.util.now_ms()
+            let slice = m.tasks.items.slice_mut(i, i + 1)
+            slice[0] = updated
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+pub fn pause(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> bool needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool { mutate_by_gid(mut m, gid, "pause", 0, "") })
+}
+
+pub fn unpause(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> bool needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool { mutate_by_gid(mut m, gid, "unpause", 0, "") })
+}
+
+pub fn pause_all(state: std.sync.Shared<std.sync.Mutex<Manager>>) needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> () {
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return
+            if t.status == "waiting" || t.status == "paused" || t.status == "active" {
+                let updated = t.clone()
+                if updated.status == "active" {
+                    updated.pause_requested = true
+                } else {
+                    updated.status = "paused".clone()
+                }
+                let slice = m.tasks.items.slice_mut(i, i + 1)
+                slice[0] = updated
+            }
+            i = i + 1
+        }
+    })
+}
+
+pub fn unpause_all(state: std.sync.Shared<std.sync.Mutex<Manager>>) needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> () {
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return
+            if t.status == "paused" || t.status == "active" {
+                let updated = t.clone()
+                if updated.status == "paused" {
+                    updated.status = "waiting".clone()
+                }
+                updated.pause_requested = false
+                let slice = m.tasks.items.slice_mut(i, i + 1)
+                slice[0] = updated
+            }
+            i = i + 1
+        }
+    })
+}
+
+pub fn mark_removed(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> bool needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool { mutate_by_gid(mut m, gid, "remove", 0, "") })
+}
+
+pub fn remove_result(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> bool needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool {
+        let kept = Vec.new<aria2.task.Task>()
+        let removed = false
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return false
+            let drop_it = t.gid == gid && (t.status == "complete" || t.status == "error" || t.status == "removed")
+            if drop_it {
+                removed = true
+            } else {
+                kept.push(t)
+            }
+            i = i + 1
+        }
+        m.tasks = kept
+        removed
+    })
+}
+
+pub fn set_resolved(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str, out: str, total: u64, segments: Vec<aria2.task.Segment>, final_url: str) needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> () {
+        let _ = mutate_by_gid(mut m, gid, "resolved", total, out.clone())
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return
+            if t.gid == gid {
+                let updated = t.clone()
+                updated.segments = segments.clone()
+                updated.url = final_url.clone()
+                let slice = m.tasks.items.slice_mut(i, i + 1)
+                slice[0] = updated
+                return
+            }
+            i = i + 1
+        }
+    })
+}
+
+pub fn update_progress(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str, completed: u64, speed_hint: u64, connections: u64) needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> () {
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return
+            if t.gid == gid {
+                let updated = t.clone()
+                let now = aria2.util.now_ms()
+                let delta = if completed >= updated.completed { completed - updated.completed } else { 0 }
+                let dt = now - updated.updated_at
+                updated.completed = completed
+                if dt > 0 { updated.speed = (delta * 1000) / dt.to_u64() } else if speed_hint > 0 { updated.speed = speed_hint }
+                updated.connections = connections
+                updated.updated_at = now
+                let slice = m.tasks.items.slice_mut(i, i + 1)
+                slice[0] = updated
+                return
+            }
+            i = i + 1
+        }
+    })
+}
+
+pub fn set_status(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str, status: str, error_code: i64, message: str) needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> () {
+        if status == "error" {
+            let _ = mutate_by_gid(mut m, gid, "error", error_code.to_u64(), message.clone())
+        } else {
+            let _ = mutate_by_gid(mut m, gid, "status", 0, status.clone())
+            if message.len() > 0 || error_code != 0 {
+                let i: u64 = 0
+                while i < m.tasks.len() {
+                    let t = m.tasks.get(i) ?? return
+                    if t.gid == gid {
+                        let updated = t.clone()
+                        if message.len() > 0 { updated.error_message = message.clone() }
+                        if error_code != 0 { updated.error_code = error_code }
+                        let slice = m.tasks.items.slice_mut(i, i + 1)
+                        slice[0] = updated
+                        return
+                    }
+                    i = i + 1
+                }
+            }
+        }
+    })
+}
+
+pub fn is_pause_requested(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> bool {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool {
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return true
+            if t.gid == gid {
+                return t.pause_requested || t.status == "paused" || t.status == "removed" || t.cancel_requested
+            }
+            i = i + 1
+        }
+        true
+    })
+}
+
+pub fn is_cancelled(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> bool {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool {
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return true
+            if t.gid == gid {
+                return t.cancel_requested || t.status == "removed"
+            }
+            i = i + 1
+        }
+        true
+    })
+}
+
+pub fn finished_count(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> (u64, u64) {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> (u64, u64) {
+        let active: u64 = 0
+        let waiting: u64 = 0
+        for t in m.tasks {
+            if t.status == "active" { active = active + 1 }
+            if t.status == "waiting" || t.status == "paused" { waiting = waiting + 1 }
+        }
+        (active, waiting)
+    })
+}
+
+pub fn global_stat_json(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> str {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> str {
+        let active: u64 = 0
+        let waiting: u64 = 0
+        let stopped: u64 = 0
+        let speed: u64 = 0
+        for t in m.tasks {
+            if t.status == "active" {
+                active = active + 1
+                speed = speed + t.speed
+            } else if t.status == "waiting" || t.status == "paused" {
+                waiting = waiting + 1
+            } else if t.status == "complete" || t.status == "error" || t.status == "removed" {
+                stopped = stopped + 1
+            }
+        }
+        "{\"downloadSpeed\":\"$speed\",\"uploadSpeed\":\"0\",\"numActive\":\"$active\",\"numWaiting\":\"$waiting\",\"numStopped\":\"$stopped\",\"numStoppedTotal\":\"$stopped\"}"
+    })
+}
+
+pub fn change_global(state: std.sync.Shared<std.sync.Mutex<Manager>>, name: str, value: str) -> bool {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool {
+        let r = aria2.options.apply(mut m.global, name, value)
+        r
+    })
+}
+
+pub fn change_task_option(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str, name: str, value: str) -> bool needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool {
+        let i: u64 = 0
+        while i < m.tasks.len() {
+            let t = m.tasks.get(i) ?? return false
+            if t.gid == gid {
+                let opts = t.options.clone()
+                let ok = aria2.options.apply(mut opts, name.clone(), value.clone())
+                let updated = t.clone()
+                updated.options = opts
+                updated.updated_at = aria2.util.now_ms()
+                let slice = m.tasks.items.slice_mut(i, i + 1)
+                slice[0] = updated
+                return ok
+            }
+            i = i + 1
+        }
+        false
+    })
+}
+
+pub fn option_map(o: aria2.options.Options) -> str {
+    let out = "{"
+    out.push("\"dir\": ${aria2.util.json_str(o.dir)}")
+    out.push(", \"out\": ${aria2.util.json_str(o.out)}")
+    out.push(", \"split\": \"${o.split}\"")
+    out.push(", \"min-split-size\": \"${o.min_split_size}\"")
+    out.push(", \"max-connection-per-server\": \"${o.max_connection_per_server}\"")
+    out.push(", \"max-concurrent-downloads\": \"${o.max_concurrent_downloads}\"")
+    out.push(", \"max-download-limit\": \"${o.max_download_limit}\"")
+    out.push(", \"max-overall-download-limit\": \"${o.max_overall_download_limit}\"")
+
+    out.push(", \"max-tries\": \"${o.max_tries}\"")
+    out.push(", \"retry-wait\": \"${o.retry_wait}\"")
+    out.push(", \"connect-timeout\": \"${o.connect_timeout}\"")
+    out.push(", \"timeout\": \"${o.timeout}\"")
+    out.push(", \"continue\": \"${if o.continue_download { "true" } else { "false" }}\"")
+    out.push(", \"allow-overwrite\": \"${if o.allow_overwrite { "true" } else { "false" }}\"")
+    out.push(", \"auto-file-renaming\": \"${if o.auto_file_renaming { "true" } else { "false" }}\"")
+    out.push(", \"file-allocation\": ${aria2.util.json_str(o.file_allocation)}")
+    out.push(", \"user-agent\": ${aria2.util.json_str(o.user_agent)}")
+    out.push(", \"referer\": ${aria2.util.json_str(o.referer)}")
+
+    out.push("}")
+    out
+}
+
+pub fn task_option_map(state: std.sync.Shared<std.sync.Mutex<Manager>>, gid: str) -> Option<str> {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> Option<str> {
+        for t in m.tasks {
+            if t.gid == gid { return Option.Some(option_map(t.options.clone())) }
+        }
+        Option.None
+    })
+}
+
+pub fn save_session_now(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> bool needs { std.sys.Fs } {
+    let path = std.sync.Shared.with_mutex(state, |mut m: Manager| -> str { m.session_path.clone() })
+    let tasks = snapshot(state)
+    aria2.control.save_session(path, tasks)
+}
+
+pub fn request_shutdown(state: std.sync.Shared<std.sync.Mutex<Manager>>) {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> () { m.shutdown = true })
+}
+
+pub fn shutdown_requested(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> bool {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> bool { m.shutdown })
+}
+
+pub fn status_list(state: std.sync.Shared<std.sync.Mutex<Manager>>, which: str) -> Vec<aria2.task.Task> {
+    std.sync.Shared.with_mutex(state, |mut m: Manager| -> Vec<aria2.task.Task> {
+        let out = Vec.new<aria2.task.Task>()
+        for t in m.tasks {
+            let want = match which {
+                "active" => t.status == "active",
+                "waiting" => t.status == "waiting" || t.status == "paused",
+                "stopped" => t.status == "complete" || t.status == "error" || t.status == "removed",
+                _ => false,
+            }
+            if want { out.push(t.clone()) }
+        }
+        out
+    })
+}

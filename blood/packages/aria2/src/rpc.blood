@@ -1,0 +1,359 @@
+namespace aria2.rpc
+
+pub struct RpcReply {
+    pub body: str,
+    pub shutdown: bool,
+}
+
+fn ok_reply(id_text: str, result_json: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_text,\"result\":$result_json}"
+}
+
+fn err_reply(id_text: str, code: i64, message: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_text,\"error\":{\"code\":$code,\"message\":${aria2.util.json_str(message)}}}"
+}
+
+fn param_at(params: std.json.Value, idx: u64) -> std.json.Value {
+    match aria2.util.val_at(params.clone(), idx) {
+        .Some(v) => v,
+        .None => std.json.Value.Null,
+    }
+}
+
+fn string_array(v: std.json.Value) -> Vec<str> {
+    let out = Vec.new<str>()
+    let n = aria2.util.val_len(v.clone())
+    let i: u64 = 0
+    while i < n {
+        match aria2.util.val_at(v.clone(), i) {
+            .Some(x) => match x.as_str() {
+                .Some(s) => out.push(s),
+                .None => {}
+            },
+            .None => {}
+        }
+        i = i + 1
+    }
+    out
+}
+
+fn keys_opt(v: std.json.Value) -> Option<Vec<str>> {
+    if v.is_array() {
+        let list = string_array(v)
+        if list.len() > 0 { return Option.Some(list) }
+    }
+    Option.None
+}
+
+fn cursor_text(c: std.json.Cursor) -> str {
+    let v = try { c.decode<std.json.Value>()? } catch { _ => return "".clone() }
+    match v.as_str() {
+        .Some(s) => s,
+        .None => v.encode(),
+    }
+}
+
+pub struct OptionPatch {
+    pub options: aria2.options.Options,
+    pub paused: bool,
+}
+
+fn parse_options(v: std.json.Value) -> OptionPatch {
+    let o = aria2.options.Options {}
+    let paused = false
+    if !v.is_object() { return OptionPatch { options: o, paused } }
+    let text = v.encode()
+    let c = std.json.Cursor.new(std.bytes.of_str(text))
+    let cur = c
+    loop {
+        let next = try { cur.next_field()? } catch { _ => break }
+        match next {
+            .None => break,
+            .Some(f) => {
+                let key = try { f.key_str()? } catch { _ => "" }
+                let val = cursor_text(f.value)
+                if key == "pause" {
+                    paused = aria2.util.parse_bool(val) ?? false
+                } else {
+                    let _ = aria2.options.apply(mut o, key, val)
+                }
+            }
+        }
+    }
+    OptionPatch { options: o, paused }
+}
+
+fn apply_option_patch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, gid: str, v: std.json.Value) -> bool needs { std.sys.Clock } {
+    if !v.is_object() { return false }
+    let text = v.encode()
+    let c = std.json.Cursor.new(std.bytes.of_str(text))
+    let cur = c
+    let all_ok = true
+    loop {
+        let next = try { cur.next_field()? } catch { _ => break }
+        match next {
+            .None => break,
+            .Some(f) => {
+                let key = try { f.key_str()? } catch { _ => "" }
+                let val = cursor_text(f.value)
+                let ok = aria2.manager.change_task_option(state, gid, key, val)
+                if !ok { all_ok = false }
+            }
+        }
+    }
+    all_ok
+}
+
+fn slice_tasks(tasks: Vec<aria2.task.Task>, offset: u64, num: u64) -> Vec<aria2.task.Task> {
+    let out = Vec.new<aria2.task.Task>()
+    let n = tasks.len()
+    let start = if offset > n { n } else { offset }
+    let end = if start + num > n { n } else { start + num }
+    let i = start
+    while i < end {
+        let t = tasks.get(i) ?? return out
+        out.push(t)
+        i = i + 1
+    }
+    out
+}
+
+fn parse_offset_num(params: std.json.Value, base: u64) -> (u64, u64) {
+    let off = aria2.util.parse_u64_opt(cursor_text_at(params.clone(), base)) ?? 0
+    let num = aria2.util.parse_u64_opt(cursor_text_at(params, base + 1)) ?? 1000
+    (off, num)
+}
+
+fn cursor_text_at(params: std.json.Value, idx: u64) -> str {
+    let v = param_at(params, idx)
+    match v.as_str() {
+        .Some(s) => s,
+        .None => v.encode(),
+    }
+}
+
+fn gid_param(params: std.json.Value, base: u64) -> str {
+    match param_at(params.clone(), base).as_str() {
+        .Some(s) => s,
+        .None => "".clone(),
+    }
+}
+
+fn missing_gid(id_text: str) -> RpcReply {
+    RpcReply { body: err_reply(id_text, -32602, "GID is required"), shutdown: false }
+}
+
+fn gid_not_found(id_text: str, gid: str) -> RpcReply {
+    RpcReply { body: err_reply(id_text, -32000, "GID#$gid is not found"), shutdown: false }
+}
+
+pub fn dispatch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, body: str) -> RpcReply needs { std.sys.Clock, std.sys.Fs } {
+    let doc = try { std.json.Value.parse(body)? } catch { _ =>
+        return RpcReply { body: err_reply("null", -32700, "Parse error"), shutdown: false }
+    }
+    let id_text = match aria2.util.val_get(doc.clone(), "id") {
+        .Some(v) => v.encode(),
+        .None => "null".clone(),
+    }
+    let method = aria2.util.val_str(doc.clone(), "method") ?? ""
+    let params = match aria2.util.val_get(doc.clone(), "params") {
+        .Some(v) => v,
+        .None => std.json.Value.parse("[]") ?? std.json.Value.Null,
+    }
+    // Token check
+    let secret = aria2.manager.global_options(state).rpc_secret
+    let base: u64 = 0
+    if secret.len() > 0 {
+        let first = param_at(params.clone(), 0)
+        let given = match first.as_str() { .Some(s) => s, .None => "".clone() }
+        if given != "token:$secret" {
+            return RpcReply { body: err_reply(id_text, -32000, "Unauthorized"), shutdown: false }
+        }
+        base = 1
+    } else {
+        // accept a token: parameter even if no secret is configured
+        let first = param_at(params.clone(), 0)
+        let given = match first.as_str() { .Some(s) => s, .None => "".clone() }
+        if given.starts_with("token:") { base = 1 }
+    }
+    if method == "aria2.getVersion" {
+        return RpcReply { body: ok_reply(id_text, "{\"version\":\"1.37.0\",\"enabledFeatures\":[\"HTTPS\",\"GZip\"]}"), shutdown: false }
+    }
+    if method == "system.listMethods" {
+        let names = "[\"aria2.addUri\",\"aria2.tellStatus\",\"aria2.tellActive\",\"aria2.tellWaiting\",\"aria2.tellStopped\",\"aria2.getFiles\",\"aria2.pause\",\"aria2.forcePause\",\"aria2.unpause\",\"aria2.pauseAll\",\"aria2.unpauseAll\",\"aria2.remove\",\"aria2.forceRemove\",\"aria2.removeDownloadResult\",\"aria2.getOption\",\"aria2.changeOption\",\"aria2.getGlobalOption\",\"aria2.changeGlobalOption\",\"aria2.getGlobalStat\",\"aria2.getVersion\",\"aria2.saveSession\",\"aria2.getSessionInfo\",\"aria2.shutdown\",\"aria2.forceShutdown\",\"system.listMethods\",\"system.multicall\"]"
+        return RpcReply { body: ok_reply(id_text, names), shutdown: false }
+    }
+    if method == "aria2.addUri" {
+        let uris_val = param_at(params.clone(), base)
+        let uris = string_array(uris_val)
+        if uris.len() == 0 {
+            return RpcReply { body: err_reply(id_text, -32602, "No URI to download."), shutdown: false }
+        }
+        let opts_val = param_at(params, base + 1)
+        let patch = parse_options(opts_val)
+        let gid = aria2.manager.add_uri(state, uris, patch.options, patch.paused)
+        if gid.len() == 0 {
+            return RpcReply { body: err_reply(id_text, -32000, "Unsupported protocol"), shutdown: false }
+        }
+        return RpcReply { body: ok_reply(id_text, aria2.util.json_str(gid)), shutdown: false }
+    }
+    if method == "aria2.tellStatus" {
+        let gid = gid_param(params.clone(), base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        match aria2.manager.get(state, gid.clone()) {
+            .None => return gid_not_found(id_text, gid),
+            .Some(t) => {
+                let keys = keys_opt(param_at(params, base + 1))
+                return RpcReply { body: ok_reply(id_text, aria2.task.task_json(t, keys)), shutdown: false }
+            }
+        }
+    }
+    if method == "aria2.tellActive" {
+        let keys = keys_opt(param_at(params, base))
+        let tasks = aria2.manager.status_list(state, "active")
+        return RpcReply { body: ok_reply(id_text, aria2.task.tasks_json(tasks, keys)), shutdown: false }
+    }
+    if method == "aria2.tellWaiting" {
+        let (off, num) = parse_offset_num(params.clone(), base)
+        let keys = keys_opt(param_at(params, base + 2))
+        let tasks = slice_tasks(aria2.manager.status_list(state, "waiting"), off, num)
+        return RpcReply { body: ok_reply(id_text, aria2.task.tasks_json(tasks, keys)), shutdown: false }
+    }
+    if method == "aria2.tellStopped" {
+        let (off, num) = parse_offset_num(params.clone(), base)
+        let keys = keys_opt(param_at(params, base + 2))
+        let tasks = slice_tasks(aria2.manager.status_list(state, "stopped"), off, num)
+        return RpcReply { body: ok_reply(id_text, aria2.task.tasks_json(tasks, keys)), shutdown: false }
+    }
+    if method == "aria2.getFiles" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        match aria2.manager.get(state, gid.clone()) {
+            .None => return gid_not_found(id_text, gid),
+            .Some(t) => return RpcReply { body: ok_reply(id_text, aria2.task.files_json(t)), shutdown: false },
+        }
+    }
+    if method == "aria2.pause" || method == "aria2.forcePause" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        if aria2.manager.pause(state, gid.clone()) {
+            return RpcReply { body: ok_reply(id_text, aria2.util.json_str(gid)), shutdown: false }
+        }
+        return gid_not_found(id_text, gid)
+    }
+    if method == "aria2.unpause" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        if aria2.manager.unpause(state, gid.clone()) {
+            return RpcReply { body: ok_reply(id_text, aria2.util.json_str(gid)), shutdown: false }
+        }
+        return gid_not_found(id_text, gid)
+    }
+    if method == "aria2.pauseAll" {
+        aria2.manager.pause_all(state)
+        return RpcReply { body: ok_reply(id_text, "\"OK\""), shutdown: false }
+    }
+    if method == "aria2.unpauseAll" {
+        aria2.manager.unpause_all(state)
+        return RpcReply { body: ok_reply(id_text, "\"OK\""), shutdown: false }
+    }
+    if method == "aria2.remove" || method == "aria2.forceRemove" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        if aria2.manager.mark_removed(state, gid.clone()) {
+            return RpcReply { body: ok_reply(id_text, aria2.util.json_str(gid)), shutdown: false }
+        }
+        return gid_not_found(id_text, gid)
+    }
+    if method == "aria2.removeDownloadResult" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        if aria2.manager.remove_result(state, gid.clone()) {
+            return RpcReply { body: ok_reply(id_text, "\"OK\""), shutdown: false }
+        }
+        return gid_not_found(id_text, gid)
+    }
+    if method == "aria2.getOption" {
+        let gid = gid_param(params, base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        match aria2.manager.task_option_map(state, gid.clone()) {
+            .Some(m) => return RpcReply { body: ok_reply(id_text, m), shutdown: false },
+            .None => return gid_not_found(id_text, gid),
+        }
+    }
+    if method == "aria2.changeOption" {
+        let gid = gid_param(params.clone(), base)
+        if gid.len() == 0 { return missing_gid(id_text) }
+        if aria2.manager.get(state, gid.clone()) is .None { return gid_not_found(id_text, gid) }
+        let _ = apply_option_patch(state, gid, param_at(params, base + 1))
+        return RpcReply { body: ok_reply(id_text, "\"OK\""), shutdown: false }
+    }
+    if method == "aria2.getGlobalOption" {
+        let o = aria2.manager.global_options(state)
+        return RpcReply { body: ok_reply(id_text, aria2.manager.option_map(o)), shutdown: false }
+    }
+    if method == "aria2.changeGlobalOption" {
+        let v = param_at(params, base)
+        if v.is_object() {
+            let text = v.encode()
+            let c = std.json.Cursor.new(std.bytes.of_str(text))
+            let cur = c
+            loop {
+                let next = try { cur.next_field()? } catch { _ => break }
+                match next {
+                    .None => break,
+                    .Some(f) => {
+                        let key = try { f.key_str()? } catch { _ => "" }
+                        let val = cursor_text(f.value)
+                        let _ = aria2.manager.change_global(state, key, val)
+                    }
+                }
+            }
+        }
+        return RpcReply { body: ok_reply(id_text, "\"OK\""), shutdown: false }
+    }
+    if method == "aria2.getGlobalStat" {
+        return RpcReply { body: ok_reply(id_text, aria2.manager.global_stat_json(state)), shutdown: false }
+    }
+    if method == "aria2.saveSession" {
+        let _ = aria2.manager.save_session_now(state)
+        return RpcReply { body: ok_reply(id_text, "\"OK\""), shutdown: false }
+    }
+    if method == "aria2.getSessionInfo" {
+        let sid = std.sync.Shared.with_mutex(state, |mut m: aria2.manager.Manager| -> str { m.session_id.clone() })
+        return RpcReply { body: ok_reply(id_text, "{\"sessionId\":${aria2.util.json_str(sid)}}"), shutdown: false }
+    }
+    if method == "aria2.shutdown" || method == "aria2.forceShutdown" {
+        aria2.manager.request_shutdown(state)
+        return RpcReply { body: ok_reply(id_text, "\"OK\""), shutdown: true }
+    }
+    if method == "system.multicall" {
+        let calls = param_at(params, base)
+        let out = "["
+        let first = true
+        let n = aria2.util.val_len(calls.clone())
+        let i: u64 = 0
+        while i < n {
+            let call = aria2.util.val_at(calls.clone(), i) ?? std.json.Value.Null
+            let m = aria2.util.val_str(call.clone(), "methodName") ?? ""
+            let p = match aria2.util.val_get(call, "params") { .Some(v) => v, .None => std.json.Value.parse("[]") ?? std.json.Value.Null }
+            let inner = "{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"method\":${aria2.util.json_str(m)},\"params\":${p.encode()}}"
+            let r = dispatch(state, inner)
+            if !first { out.push(", ") }
+            first = false
+            let parsed = try { std.json.Value.parse(r.body)? } catch { _ => std.json.Value.Null }
+            if aria2.util.val_get(parsed.clone(), "error") is .Some(e) {
+                out.push(e.encode())
+            } else {
+                match aria2.util.val_get(parsed, "result") {
+                    .Some(res) => out.push(res.encode()),
+                    .None => out.push("null".clone()),
+                }
+            }
+            i = i + 1
+        }
+        out.push("]")
+        return RpcReply { body: ok_reply(id_text, out), shutdown: false }
+    }
+    RpcReply { body: err_reply(id_text, -32601, "Method not found"), shutdown: false }
+}

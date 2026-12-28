@@ -32,7 +32,9 @@ cd blood
 blood pkg lock
 blood check
 blood test
+blood build aria2.cli.main -o ./build/aria2c
 blood build motrix.cli.main -o ./build/motrix
+blood build motrix.cli.bt.main -o ./build/motrix-bt
 blood build motrix.ui.main -o ./build/motrix-ui
 ./build/motrix version
 ./build/motrix-ui                             # native BloodUI desktop app

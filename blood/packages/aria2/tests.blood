@@ -1,0 +1,213 @@
+namespace aria2.tests
+
+test "option defaults match aria2 conveniences" {
+    let o = aria2.options.Options {}
+    assert o.split == 5
+    assert o.max_connection_per_server == 1
+    assert o.max_concurrent_downloads == 5
+    assert o.max_tries == 5
+    assert o.connect_timeout == 30
+    assert o.timeout == 60
+    assert o.rpc_listen_port == 6800
+    assert o.user_agent == "aria2/1.37.0-blood"
+    assert o.dir == "."
+}
+
+test "size suffix parsing" {
+    assert aria2.util.parse_size("256") is .Some(_)
+    match aria2.util.parse_size("256") { .Some(v) => assert v == 256, .None => assert false }
+    match aria2.util.parse_size("256K") { .Some(v) => assert v == 262144, .None => assert false }
+    match aria2.util.parse_size("10M") { .Some(v) => assert v == 10485760, .None => assert false }
+    match aria2.util.parse_size("1G") { .Some(v) => assert v == 1073741824, .None => assert false }
+    assert aria2.util.parse_size("") is .None
+    assert aria2.util.parse_size("abc") is .None
+}
+
+test "cli option parsing" {
+    let args = Vec.new<str>()
+    args.push("--dir=/tmp/x".clone())
+    args.push("-o".clone())
+    args.push("name.bin".clone())
+    args.push("-s".clone())
+    args.push("4".clone())
+    args.push("-x4".clone())
+    args.push("--max-tries=7".clone())
+    args.push("--quiet".clone())
+    args.push("--some-unknown-flag".clone())
+    args.push("--max-download-limit=1M".clone())
+    args.push("https://example.com/a.iso".clone())
+    let p = aria2.options.parse(args)
+    assert p.options.dir == "/tmp/x"
+    assert p.options.out == "name.bin"
+    assert p.options.split == 4
+    assert p.options.max_connection_per_server == 4
+    assert p.options.max_tries == 7
+    assert p.options.quiet
+    assert p.options.max_download_limit == 1048576
+    assert p.uris.len() == 1
+    assert (p.uris.get_view(0) ?? "") == "https://example.com/a.iso"
+}
+
+test "cli version and help flags" {
+    let a1 = Vec.new<str>()
+    a1.push("--version".clone())
+    assert aria2.options.parse(a1).show_version
+    let a2 = Vec.new<str>()
+    a2.push("-h".clone())
+    assert aria2.options.parse(a2).show_help
+}
+
+test "uri basename and sanitising" {
+    assert aria2.util.url_basename("https://example.com/path/file.iso") == "file.iso"
+    assert aria2.util.url_basename("https://example.com/file.iso?x=1#frag") == "file.iso"
+    assert aria2.util.url_basename("https://example.com/") == "index.html"
+    assert aria2.util.url_basename("https://example.com/a%20b.txt") == "a b.txt"
+    assert aria2.util.sanitize_name("a/b") == "a_b"
+    assert aria2.util.sanitize_name("..") == "index.html"
+    assert aria2.util.sanitize_name("..\\evil") == "index.html"
+}
+
+test "content-disposition parsing" {
+    match aria2.util.content_disposition_name("attachment; filename=report.pdf") {
+        .Some(v) => assert v == "report.pdf",
+        .None => assert false,
+    }
+    match aria2.util.content_disposition_name("attachment; filename=\"my file.txt\"") {
+        .Some(v) => assert v == "my file.txt",
+        .None => assert false,
+    }
+    match aria2.util.content_disposition_name("attachment; filename*=UTF-8''caf%C3%A9.txt") {
+        .Some(v) => assert v == "café.txt",
+        .None => assert false,
+    }
+    assert aria2.util.content_disposition_name("inline") is .None
+}
+
+test "segment planning" {
+    let segs = aria2.task.plan_segments(1000, 4, true)
+    assert segs.len() == 4
+    let s0 = segs.get(0) ?? aria2.task.Segment { start: 99, end: 99, done: false }
+    assert s0.start == 0 && s0.end == 250
+    let s3 = segs.get(3) ?? aria2.task.Segment { start: 99, end: 99, done: false }
+    assert s3.end == 1000
+    assert aria2.task.plan_segments(1000, 4, false).len() == 1
+    assert aria2.task.plan_segments(0, 4, true).len() == 0
+    assert aria2.task.plan_segments(10, 100, true).len() == 10
+}
+
+test "task json projection uses string numbers and keys filter" {
+    provide { std.sys.Clock.Live } {
+        let o = aria2.options.Options {}
+        let t = aria2.task.new_task("a1b2c3d4e5f60718".clone(), ["https://example.com/file.iso".clone()], o)
+        t.total = 2048
+        t.completed = 1024
+        t.status = "active".clone()
+        let json = aria2.task.task_json(t.clone(), Option.None)
+        assert json.contains("\"gid\": \"a1b2c3d4e5f60718\"")
+        assert json.contains("\"totalLength\": \"2048\"")
+        assert json.contains("\"completedLength\": \"1024\"")
+        assert json.contains("\"status\": \"active\"")
+        let keys = Vec.new<str>()
+        keys.push("gid".clone())
+        keys.push("status".clone())
+        let proj = aria2.task.task_json(t, Option.Some(keys))
+        assert proj.contains("gid")
+        assert proj.contains("status")
+        assert !proj.contains("totalLength")
+    }
+}
+
+test "rpc dispatcher basics" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        let o = aria2.options.Options {}
+        let state = aria2.manager.new_shared(o, "".clone())
+        let r = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.getVersion\",\"params\":[]}")
+        assert r.body.contains("1.37.0")
+        let r2 = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"nope.method\",\"params\":[]}")
+        assert r2.body.contains("-32601")
+        let r3 = aria2.rpc.dispatch(state, "not json")
+        assert r3.body.contains("-32700")
+        let r4 = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"aria2.tellStatus\",\"params\":[\"zzzzzzzzzzzzzzzz\"]}")
+        assert r4.body.contains("is not found")
+        let r5 = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"aria2.addUri\",\"params\":[[\"magnet:?xt=1\"]]}")
+        assert r5.body.contains("Unsupported protocol")
+        let r6 = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"aria2.addUri\",\"params\":[[]]}")
+        assert r6.body.contains("-32602")
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
+test "rpc addUri registers a waiting task" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        let o = aria2.options.Options {}
+        let state = aria2.manager.new_shared(o, "".clone())
+        let r = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"aria2.addUri\",\"params\":[[\"https://example.com/a.iso\"],{\"dir\":\"/tmp\",\"split\":\"3\"}]}")
+        assert r.body.contains("result")
+        let tasks = aria2.manager.snapshot(state)
+        assert tasks.len() == 1
+        let t = tasks.get(0) ?? aria2.task.new_task("x".clone(), Vec.new<str>(), aria2.options.Options {})
+        assert t.status == "waiting"
+        assert t.options.split == 3
+        assert t.url == "https://example.com/a.iso"
+        let stat = aria2.manager.global_stat_json(state)
+        assert stat.contains("\"numWaiting\":\"1\"")
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
+test "rpc token authorization" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        let o = aria2.options.Options {}
+        o.rpc_secret = "s3cret".clone()
+        let state = aria2.manager.new_shared(o, "".clone())
+        let no_token = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.getGlobalStat\",\"params\":[]}")
+        assert no_token.body.contains("Unauthorized")
+        let bad = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.getGlobalStat\",\"params\":[\"token:wrong\"]}")
+        assert bad.body.contains("Unauthorized")
+        let good = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.getGlobalStat\",\"params\":[\"token:s3cret\"]}")
+        assert good.body.contains("result")
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
+test "rpc pause and remove state changes" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        let o = aria2.options.Options {}
+        let state = aria2.manager.new_shared(o, "".clone())
+        let gid = aria2.manager.add_uri(state, ["https://example.com/a.iso".clone()], aria2.options.Options {}, false)
+        assert gid.len() == 16
+        let r = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.pause\",\"params\":[\"$gid\"]}")
+        assert r.body.contains("result")
+        let t = aria2.manager.get(state, gid.clone()) ?? aria2.task.new_task("x".clone(), Vec.new<str>(), aria2.options.Options {})
+        assert t.status == "paused"
+        let r2 = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"aria2.unpause\",\"params\":[\"$gid\"]}")
+        assert r2.body.contains("result")
+        let t2 = aria2.manager.get(state, gid.clone()) ?? aria2.task.new_task("x".clone(), Vec.new<str>(), aria2.options.Options {})
+        assert t2.status == "waiting"
+        let r3 = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"aria2.remove\",\"params\":[\"$gid\"]}")
+        assert r3.body.contains("result")
+        let t3 = aria2.manager.get(state, gid.clone()) ?? aria2.task.new_task("x".clone(), Vec.new<str>(), aria2.options.Options {})
+        assert t3.status == "removed"
+        let stopped = aria2.manager.status_list(state, "stopped")
+        assert stopped.len() == 1
+        let r4 = aria2.rpc.dispatch(state, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"aria2.removeDownloadResult\",\"params\":[\"$gid\"]}")
+        assert r4.body.contains("result")
+        assert aria2.manager.status_list(state, "stopped").len() == 0
+        std.sync.Shared.release_mutex(move state)
+    }
+}
+
+test "session file round-trip" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        let o = aria2.options.Options {}
+        let state = aria2.manager.new_shared(o, "/session.txt".clone())
+        let _ = aria2.manager.add_uri(state, ["https://example.com/a.iso".clone()], aria2.options.Options {}, false)
+        let saved = aria2.manager.save_session_now(state)
+        assert saved
+        let entries = aria2.control.load_session("/session.txt".clone())
+        assert entries.len() == 1
+        let e = entries.get(0) ?? aria2.control.SessionEntry { url: "".clone(), options: aria2.options.Options {} }
+        assert e.url == "https://example.com/a.iso"
+        std.sync.Shared.release_mutex(move state)
+    }
+}

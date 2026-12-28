@@ -152,12 +152,16 @@ pub fn create_task(s: motrix.core.settings.Settings, req: CreateRequest) -> Crea
     if valid_request(req) is .Some(message) {
         return CreateOutcome.Invalid { message }
     }
+    let torrent = req.torrent_b64.trim().len() > 0
+    let uris = urls_from_request(req.clone())
+    let is_magnet = uris.len() > 0 && std.text.lower(uris.get_view(0) ?? "").starts_with("magnet:")
+    if torrent || is_magnet {
+        return create_bt_task(s, req, torrent)
+    }
     let e = motrix.core.aria2.engine_for(s)
     if !motrix.core.aria2.ensure_engine(s) {
         return CreateOutcome.Engine { message: "aria2 engine is not available".clone() }
     }
-    let torrent = req.torrent_b64.trim().len() > 0
-    let uris = urls_from_request(req.clone())
     let dir = if req.dir.trim().len() > 0 { motrix.core.util.owned(req.dir.trim()) } else { s.app.defaultSaveDir.clone() }
     let _ = motrix.core.paths.ensure_dir(dir)
     let opts = build_aria_options(s, req.clone(), s.app.defaultSaveDir.clone())
@@ -393,7 +397,7 @@ pub fn sync_tasks(s: motrix.core.settings.Settings) -> Vec<motrix.core.db.Task> 
 
 fn restore_missing(s: motrix.core.settings.Settings, e: motrix.core.aria2.Engine, task: motrix.core.db.Task) -> Option<motrix.core.db.Task> needs { http.Client, sql.Db, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     if task.status == "completed" || task.status == "error" || task.status == "removed" { return Option.None }
-    if task.uris.len() == 0 || task.kind == "torrent" { return Option.None }
+    if task.uris.len() == 0 || task.kind == "torrent" || task.kind == "bt" || task.kind == "magnet" { return Option.None }
     let paused = task.status == "paused"
     let req = CreateRequest {
         uris: task.uris.clone(),
@@ -449,12 +453,158 @@ fn find_task(id: str) -> Option<motrix.core.db.Task> needs { sql.Db } {
     }
 }
 
+
+fn is_bt_task(task: motrix.core.db.Task) -> bool {
+    task.kind == "bt" || task.kind == "magnet"
+}
+
+fn magnet_name(uri: str) -> str {
+    match motrix.core.util.find_index(uri, "dn=") {
+        .Some(at) => {
+            let rest = uri[at + 3..uri.len()]
+            let end = motrix.core.util.find_index(rest, "&") ?? rest.len()
+            let v = rest[0..end]
+            if v.len() > 0 { motrix.core.util.owned(v) } else { "".clone() }
+        }
+        .None => "".clone(),
+    }
+}
+
+fn set_bt_ctl(task_id: str, ctl: str) needs { sql.Db } {
+    let _ = try { motrix.core.db.kv_set("bt_ctl:${task_id}".clone(), ctl)?; () } catch { _ => () }
+}
+
+fn bt_worker_program() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("MOTRIX_BT_BIN") {
+        .Some(v) => if v.trim().len() > 0 { return motrix.core.util.owned(v.trim()) },
+        .None => {}
+    }
+    let dirs = Vec.new<str>()
+    dirs.push(motrix.core.aria2.exe_dir())
+    dirs.push(motrix.core.paths.home())
+    dirs.push(".".clone())
+    dirs.push("/usr/local/bin".clone())
+    for d in dirs {
+        if d.len() == 0 { continue }
+        let cand = std.path.join(d.clone(), "motrix-bt".clone())
+        match motrix.core.aria2.existing_path(cand) {
+            .Some(p) => return p,
+            .None => {}
+        }
+    }
+    match motrix.core.aria2.existing_path("/usr/bin/motrix-bt".clone()) {
+        .Some(p) => return p,
+        .None => {}
+    }
+    "motrix-bt".clone()
+}
+
+fn bt_sh_quote(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(39)
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 39 { b.push_str("'\\''") } else { b.push_byte(c) }
+        i += 1
+    }
+    b.push_byte(39)
+    b.to_str() ?? "''"
+}
+
+fn spawn_bt_worker(task_id: str, dir: str, source: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let prog = bt_worker_program()
+    let log = std.path.join(motrix.core.paths.logs_dir(), "bt-${task_id}.log".clone())
+    let cmdline = "${bt_sh_quote(prog)} ${bt_sh_quote(task_id)} ${bt_sh_quote(dir)} ${bt_sh_quote(source)}"
+    let script = "nohup ${cmdline} >> ${bt_sh_quote(log)} 2>&1 >/dev/null &"
+    let sh = std.sys.command("sh".clone())
+    std.sys.arg(mut sh, "-c".clone())
+    std.sys.arg(mut sh, script)
+    let _ = try { let _ = std.sys.Process.run(sh)?; () } catch { _ => () }
+}
+
+fn create_bt_task(s: motrix.core.settings.Settings, req: CreateRequest, torrent: bool) -> CreateOutcome needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, sql.Db } {
+    let dir = if req.dir.trim().len() > 0 { motrix.core.util.owned(req.dir.trim()) } else { s.app.defaultSaveDir.clone() }
+    let _ = motrix.core.paths.ensure_dir(dir.clone())
+    let now = motrix.core.util.now_ms()
+    let id = motrix.core.util.random_hex(8)
+    let task_name = "".clone()
+    let task_info_hash = "".clone()
+    let task_source = "".clone()
+    let task_files: u64 = 0
+    let task_total: u64 = 0
+    let task_uris = urls_from_request(req.clone())
+    if torrent {
+        let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(req.torrent_b64.trim()), std.enc.Base64.Standard)? } catch { _ => Vec.new<u8>() }
+        let info = motrix.core.torrent.parse(bytes.view_of())
+        if !info.ok { return CreateOutcome.Invalid { message: "invalid torrent file".clone() } }
+        task_name = info.name.clone()
+        task_info_hash = info.info_hash.clone()
+        task_files = info.file_count
+        task_total = info.total_bytes
+        let tdir = std.path.join(motrix.core.paths.home(), "bt".clone())
+        let _ = motrix.core.paths.ensure_dir(tdir.clone())
+        let tpath = std.path.join(tdir, "${id}.torrent".clone())
+        let _ = try { std.sys.Fs.write(tpath.clone(), bytes)?; true } catch { _ => false }
+        task_source = tpath
+    } else {
+        if task_uris.len() == 0 { return CreateOutcome.Invalid { message: "empty magnet link".clone() } }
+        task_source = task_uris[0].clone()
+        let n = magnet_name(task_source.clone())
+        task_name = if n.len() > 0 { n } else { "Magnet download".clone() }
+    }
+    if task_name.len() == 0 { task_name = "Torrent download".clone() }
+    let _ = try { motrix.core.db.kv_set("bt_src:${id}".clone(), task_source.clone())?; () } catch { _ => () }
+    let task = motrix.core.db.Task {
+        id: id.clone(),
+        gid: id.clone(),
+        name: task_name.clone(),
+        kind: if torrent { "bt".clone() } else { "magnet".clone() },
+        status: "queued".clone(),
+        progress: 0.0,
+        totalBytes: task_total,
+        downloadedBytes: 0,
+        downloadSpeed: 0,
+        uploadSpeed: 0,
+        etaSeconds: 0,
+        saveDir: dir.clone(),
+        uris: task_uris,
+        options: motrix.core.db.TaskOptions {
+            referer: req.referer.clone(),
+            userAgent: req.user_agent.clone(),
+            headers: req.headers.clone(),
+            downloadLimit: req.download_limit,
+            uploadLimit: req.upload_limit,
+            pause: req.paused,
+        },
+        fileCount: task_files,
+        connections: 0,
+        seeds: 0,
+        infoHash: if task_info_hash.len() > 0 { Option.Some(task_info_hash) } else { Option.None },
+        errorMessage: Option.None,
+        errorCode: Option.None,
+        createdAt: now,
+        updatedAt: now,
+        finishedAt: Option.None,
+    }
+    let _ = try { motrix.core.db.save_task(task.clone())?; () } catch { _ => () }
+    motrix.core.plugins.run_event(s.clone(), "added".clone(), task.id.clone(), task.name.clone(), "".clone())
+    spawn_bt_worker(id.clone(), dir, task_source)
+    CreateOutcome.Ok { task }
+}
+
 pub fn pause_task(s: motrix.core.settings.Settings, id: str) -> ActionOutcome needs { http.Client, sql.Db, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     match find_task(id) {
         .None => ActionOutcome.NotFound,
         .Some(task) => {
             if task.status == "completed" || task.status == "error" {
                 return ActionOutcome.Ok { task }
+            }
+            if is_bt_task(task.clone()) {
+                set_bt_ctl(task.id.clone(), "pause".clone())
+                let updated = motrix.core.db.Task { status: "paused".clone(), updatedAt: motrix.core.util.now_ms(), downloadSpeed: 0, uploadSpeed: 0, ..task.clone() }
+                let _ = try { motrix.core.db.save_task(updated.clone())? } catch { _ => () }
+                return ActionOutcome.Ok { task: updated }
             }
             let e = motrix.core.aria2.engine_for(s)
             let _ = motrix.core.aria2.ensure_engine(s)
@@ -476,6 +626,12 @@ pub fn resume_task(s: motrix.core.settings.Settings, id: str) -> ActionOutcome n
         .Some(task) => {
             if task.status == "completed" || task.status == "error" || task.status == "downloading" || task.status == "queued" {
                 return ActionOutcome.Ok { task }
+            }
+            if is_bt_task(task.clone()) {
+                set_bt_ctl(task.id.clone(), "resume".clone())
+                let updated = motrix.core.db.Task { status: "queued".clone(), updatedAt: motrix.core.util.now_ms(), ..task.clone() }
+                let _ = try { motrix.core.db.save_task(updated.clone())? } catch { _ => () }
+                return ActionOutcome.Ok { task: updated }
             }
             let e = motrix.core.aria2.engine_for(s)
             let _ = motrix.core.aria2.ensure_engine(s)
@@ -534,6 +690,15 @@ pub fn remove_task(s: motrix.core.settings.Settings, id: str, delete_files: bool
     match find_task(id) {
         .None => ActionOutcome.NotFound,
         .Some(task) => {
+            if is_bt_task(task.clone()) {
+                if delete_files {
+                    set_bt_ctl(task.id.clone(), "remove-delete".clone())
+                } else {
+                    set_bt_ctl(task.id.clone(), "remove".clone())
+                }
+                let _ = try { motrix.core.db.delete_task(task.id.clone())? } catch { _ => false }
+                return ActionOutcome.Ok { task }
+            }
             let e = motrix.core.aria2.engine_for(s)
             let _ = motrix.core.aria2.ensure_engine(s)
             let gid_param = "[${motrix.core.util.json_str(task.gid.clone())}]"
@@ -567,6 +732,26 @@ pub fn retry_task(s: motrix.core.settings.Settings, id: str) -> ActionOutcome ne
                 download_limit: task.options.downloadLimit,
                 upload_limit: task.options.uploadLimit,
                 torrent_b64: "".clone(),
+            }
+            if is_bt_task(task.clone()) {
+                let src = try { motrix.core.db.kv_get("bt_src:${task.id}")? } catch { _ => Option.None<str> } ?? ""
+                if src.len() == 0 {
+                    return ActionOutcome.Invalid { message: "Task has no stored source to retry".clone() }
+                }
+                spawn_bt_worker(task.id.clone(), task.saveDir.clone(), src)
+                let updated = motrix.core.db.Task {
+                    status: "queued".clone(),
+                    progress: 0.0,
+                    downloadSpeed: 0,
+                    uploadSpeed: 0,
+                    errorMessage: .None,
+                    errorCode: .None,
+                    finishedAt: .None,
+                    updatedAt: motrix.core.util.now_ms(),
+                    ..task.clone()
+                }
+                let _ = try { motrix.core.db.save_task(updated.clone())? } catch { _ => () }
+                return ActionOutcome.Ok { task: updated }
             }
             if req.uris.len() == 0 {
                 return ActionOutcome.Invalid { message: "Task has no stored source to retry".clone() }

@@ -1,0 +1,81 @@
+/// What the uTP code hands back: datagrams to send and news about sockets.
+namespace btorrent.utp
+
+/// The most datagrams, and bytes, that one call to the system can send at once.
+priv const RUN_PACKETS: u64 = 64
+priv const RUN_BYTES: u64 = 65507
+
+/// Datagrams for one address that lie one after the other in `Packets.bytes`. Each is `segment` bytes
+/// long, and only the last may be shorter, so UDP segmentation offload can send them in one call.
+@derive(Copy, Eq, Show)
+pub struct Run {
+    pub to: std.sys.SocketAddr
+    pub start: u64
+    pub len: u64
+    pub segment: u64
+    /// A probe for the path's packet size. Send it with the don't-fragment bit set.
+    pub probe: bool
+}
+
+/// Datagrams waiting to be sent, in order.
+pub struct Packets {
+    pub bytes: std.bytes.Bytes
+    pub runs: Vec<Run>
+}
+
+/// The news about a socket.
+@derive(Eq, Show)
+pub enum Event {
+    /// A peer connected to us.
+    Incoming { socket: Id, from: std.sys.SocketAddr }
+    /// Our `connect` worked.
+    Connected { socket: Id }
+    /// `Sockets.receive` has bytes. Sent once for each batch of packets.
+    Readable { socket: Id }
+    /// `Sockets.send` takes bytes again after it took fewer than it was given.
+    Writable { socket: Id }
+    /// The peer sent everything it had and closed its side. It comes after the last `Readable`.
+    Ended { socket: Id }
+    /// The connection is gone. Let go of it with `Sockets.close`. Bytes that arrived can still be read.
+    Failed { socket: Id, fault: btorrent.Fault }
+    /// A peer sent something on a connection that is not here, and hears so now. It may be one of a program that ran before us.
+    Unknown { from: std.sys.SocketAddr }
+}
+
+pub struct Output {
+    pub packets: Packets
+    pub events: Vec<Event>
+}
+
+pub fn Output.new() -> Output { Output { packets: Packets { bytes: std.bytes.Bytes.new(), runs: [] }, events: [] } }
+
+/// Forgets the packets once they are sent. The memory is kept for the next batch.
+pub fn Packets.clear(mut p: Packets) {
+    p.bytes.clear()
+    p.runs.clear()
+}
+
+/// How many datagrams a run holds.
+pub fn Run.count(r: Run) -> u64 { (r.len + r.segment - 1) / r.segment }
+
+/// Datagram `i` of a run.
+pub fn Packets.datagram(p: Packets, r: Run, i: u64) -> [u8] {
+    let from = r.start + i * r.segment
+    p.bytes.view_range(from, std.num.min(from + r.segment, r.start + r.len))
+}
+
+/// Says that the next `size` bytes pushed are one datagram.
+@inline
+fn Packets.begin(mut p: Packets, to: std.sys.SocketAddr, size: u64, probe: bool) {
+    let n = p.runs.len()
+    if n > 0 && !probe {
+        let r = p.runs[n - 1]
+        if r.len % r.segment == 0 && size <= r.segment && !r.probe && r.len + size <= RUN_BYTES && r.len < r.segment * RUN_PACKETS && r.to == to {
+            p.runs[n - 1].len = r.len + size
+            return
+        }
+    }
+    p.runs.push(Run { to, start: p.bytes.len(), len: size, segment: size, probe })
+}
+
+

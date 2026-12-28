@@ -1,0 +1,187 @@
+namespace aria2.cli
+
+fn out(s: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(s))
+}
+
+fn err(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+fn version_text() -> str {
+    "aria2 version 1.37.0 (Blood rewrite)"
+}
+
+fn usage() needs { std.sys.Stdio } {
+    out("Usage: aria2c [OPTIONS] [URI]...\n\n")
+    out("Downloads HTTP(S) URLs with segmented connections and a JSON-RPC server.\n\n")
+    out("Basic options:\n")
+    out("  -d, --dir=DIR                 Directory to store downloaded files\n")
+    out("  -o, --out=FILE                Output filename\n")
+    out("  -s, --split=N                 Connections/segments per download (default 5)\n")
+    out("  -x, --max-connection-per-server=N   Per-host connection cap (default 1)\n")
+    out("  -j, --max-concurrent-downloads=N     Concurrent downloads (default 5)\n")
+    out("  -c, --continue[=true|false]   Resume a partial download\n")
+    out("  --max-tries=N                 Retries per request (default 5)\n")
+    out("  --retry-wait=SEC              Delay between retries\n")
+    out("  --connect-timeout=SEC         Connect timeout\n")
+    out("  --timeout=SEC                 Request timeout\n")
+    out("  --max-download-limit=SPEED    Per-task limit (e.g. 256K)\n")
+    out("  --max-overall-download-limit=SPEED  Global limit\n")
+    out("  --input-file=FILE             Read URIs from a file\n")
+    out("  --save-session=FILE           Save unfinished downloads on exit\n")
+    out("  --enable-rpc                  Start the JSON-RPC server\n")
+    out("  --rpc-listen-port=PORT        RPC port (default 6800)\n")
+    out("  --rpc-listen-all              Bind RPC on all interfaces\n")
+    out("  --rpc-secret=SECRET           Require token:<secret> for RPC calls\n")
+    out("  --quiet                       Do not print progress\n")
+    out("  --version, -v                 Show version\n")
+    out("  --help, -h                    Show this help\n")
+}
+
+fn close_fd_quiet(move fd: std.os.Fd) needs { std.sys.Net } {
+    let _ = try { std.sys.Net.close(move fd)?; () } catch { _ => () }
+}
+
+fn close_signals_quiet(move w: std.sys.SignalWatcher) needs { std.sys.Signals } {
+    let _ = try { std.sys.SignalWatcher.close(move w)?; () } catch { _ => () }
+}
+
+fn serve_http(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: aria2.options.Options) -> u8 needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Stdio } {
+    let port = opts.rpc_listen_port.to_u16()
+    let maybe_listener: Option<std.os.Fd> = if opts.rpc_listen_all {
+        try { Option.Some(http.listen_on(http.ANY_ADDR, port)?) } catch { _ => Option.None }
+    } else {
+        try { Option.Some(http.listen(port)?) } catch { _ => Option.None }
+    }
+    let listener = match maybe_listener {
+        .Some(fd) => fd,
+        .None => { err("aria2: could not listen on port $port"); return 1 },
+    }
+    defer close_fd_quiet(move listener)
+    let signals = try { std.sys.Signals.open([.Int, .Term])? } catch { _ => { err("aria2: could not open signals"); return 1 } }
+    defer close_signals_quiet(move signals)
+    out("aria2 JSON-RPC listening on port $port\n")
+    let result = try {
+        http.serve_on_signals(listener, signals, http.ServeOptions { tick_ms: .Some(100) }, |_ms: u64| -> http.TickAction {
+            if aria2.manager.shutdown_requested(state) { http.TickAction.Stop } else { http.TickAction.Continue }
+        })?; true
+    } catch { _ => false }
+    if !result {
+        err("aria2: RPC server stopped with an error")
+        return 1
+    }
+    0
+}
+
+fn print_summary(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>) -> u64 needs { std.sys.Stdio } {
+    let tasks = aria2.manager.snapshot(state)
+    let failed: u64 = 0
+    for t in tasks {
+        if t.status == "complete" {
+            out("Download complete: ${aria2.task.output_path(t)} (${t.total} bytes)\n")
+        } else if t.status == "error" {
+            out("Download failed: ${t.url}: ${t.error_message}\n")
+            failed = failed + 1
+        } else {
+            out("Download ${t.status}: ${t.url}\n")
+            failed = failed + 1
+        }
+    }
+    failed
+}
+
+fn run_batch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: aria2.options.Options) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Process, http.Client, std.tasks.Tasks } {
+    let width = opts.max_concurrent_downloads
+    if width < 1 { width = 1 }
+    if width > 8 { width = 8 }
+    let _ = std.tasks.all_n<u64, str>(width, width, |i: u64| -> std.Result<u64, str> {
+        aria2.engine.worker_loop(state, true)
+        .Ok(0)
+    })
+    let failed = print_summary(state)
+    if opts.save_session.len() > 0 {
+        let _ = aria2.manager.save_session_now(state)
+    }
+    if failed > 0 { 1 } else { 0 }
+}
+
+fn run_rpc(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: aria2.options.Options) -> u8 needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let width = opts.max_concurrent_downloads
+    if width < 1 { width = 1 }
+    if width > 8 { width = 8 }
+    let code: u8 = 0
+    scope {
+        let server_task: std.tasks.Task<u8, std.tasks.NoError> = fork {
+            serve_http(state, opts.clone())
+        }
+        let _ = std.tasks.all_n<u64, str>(width, width, |i: u64| -> std.Result<u64, str> {
+            aria2.engine.worker_loop(state, false)
+            .Ok(0)
+        })
+        code = std.tasks.Task.join_ok(move server_task)
+    }
+    code
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        let argv = std.os.args()
+        let args = Vec.new<str>()
+        let i: u64 = 0
+        while i < argv.len() {
+            args.push(aria2.util.owned(argv.get_view(i) ?? ""))
+            i = i + 1
+        }
+        let parsed = aria2.options.parse(args)
+        if parsed.show_version {
+            out("${version_text()}\n")
+            return 0
+        }
+        if parsed.show_help {
+            usage()
+            return 0
+        }
+        let opts = parsed.options
+        let state = aria2.manager.new_shared(opts.clone(), opts.save_session.clone())
+        // positional URIs
+        let bad_uri = false
+        for u in parsed.uris {
+            let gid = aria2.manager.add_uri(state, [u.clone()], opts.clone(), false)
+            if gid.len() == 0 {
+                err("aria2: unsupported protocol: $u")
+                bad_uri = true
+            }
+        }
+        if bad_uri {
+            std.sync.Shared.release_mutex(move state)
+            return 1
+        }
+        // --input-file
+        if opts.input_file.len() > 0 {
+            for e in aria2.control.load_session(opts.input_file.clone()) {
+                let patch = e.options.clone()
+                let gid = aria2.manager.add_uri(state, [e.url.clone()], patch, false)
+                if gid.len() == 0 {
+                    err("aria2: unsupported protocol: ${e.url}")
+                }
+            }
+        }
+        if aria2.manager.snapshot(state).len() == 0 && !opts.enable_rpc {
+            err("aria2: No URI to download. Run 'aria2c --help' for usage.")
+            std.sync.Shared.release_mutex(move state)
+            return 2
+        }
+        if opts.enable_rpc {
+            let app_state = aria2.manager.clone_state(state)
+            let code = provide { aria2.server.RpcApp(app_state) } {
+                run_rpc(state, opts)
+            }
+            std.sync.Shared.release_mutex(move state)
+            return code
+        }
+        let code = run_batch(state, opts)
+        std.sync.Shared.release_mutex(move state)
+        code
+    }
+}

@@ -1,0 +1,94 @@
+/// Things numbered by packet sequence numbers, which wrap at 65,536.
+namespace btorrent.utp
+
+/// A ring that holds the numbers from `first` to just before `last`, with gaps. It grows to twice its
+/// size when a number does not fit, so whoever inserts keeps the numbers close together.
+struct Window<T> {
+    slots: Vec<Option<T>>
+    first: u16
+    last: u16
+    held: u32
+}
+
+fn Window.new<T>() -> Window<T> { Window { slots: [], first: 0, last: 0, held: 0 } }
+
+@inline
+fn Window.spot<T>(w: Window<T>, seq: u16) -> u64 { seq.to_u64() & (w.slots.len() - 1) }
+
+@inline
+fn Window.covers<T>(w: Window<T>, seq: u16) -> bool { minus(seq, w.first).to_u64() < w.slots.len() }
+
+/// How many numbers there are from the first held to the last.
+@inline
+fn Window.span<T>(w: Window<T>) -> u32 { minus(w.last, w.first).to_u32() }
+
+@inline
+fn Window.has<T>(w: Window<T>, seq: u16) -> bool { w.covers(seq) && w.slots[w.spot(seq)].is_some() }
+
+@inline
+fn Window.at<T: Copy>(w: Window<T>, seq: u16) -> Option<T> {
+    if !w.covers(seq) { return .None }
+    w.slots[w.spot(seq)]
+}
+
+/// Makes room for `numbers` numbers in a row.
+fn Window.reserve<T: Storable>(mut w: Window<T>, numbers: u64) {
+    let want: u64 = if w.slots.len() == 0 { 16 } else { w.slots.len() }
+    while want < numbers { want *= 2 }
+    if want == w.slots.len() { return }
+    let grown: Vec<Option<T>> = Vec.with_capacity(want)
+    for _ in 0..want { grown.push(.None) }
+    for i in 0..w.slots.len() {
+        let seq = plus(w.first, i.to_u16())
+        let from = w.spot(seq)
+        grown[seq.to_u64() & (want - 1)] = std.mem.replace(mut w.slots[from], .None)
+    }
+    w.slots = move grown
+}
+
+/// Puts `x` at `seq` and answers what was there.
+fn Window.insert<T: Storable>(mut w: Window<T>, seq: u16, move x: T) -> Option<T> {
+    if w.held == 0 {
+        w.first = seq
+        w.last = plus(seq, 1)
+        w.reserve(1)
+    } else {
+        if !w.covers(seq) {
+            if before(seq, w.first) {
+                let free = w.slots.len() - w.span().to_u64()
+                let back = minus(w.first, seq).to_u64()
+                if back > free { w.reserve(w.slots.len() + back - free) }
+                w.first = seq
+            } else {
+                w.reserve(minus(seq, w.first).to_u64() + 1)
+            }
+        }
+        if before(w.last, plus(seq, 1)) { w.last = plus(seq, 1) }
+    }
+    let at = w.spot(seq)
+    let old = std.mem.replace(mut w.slots[at], .Some(move x))
+    if old.is_none() { w.held += 1 }
+    old
+}
+
+/// Takes out what is at `seq`.
+fn Window.remove<T: Storable>(mut w: Window<T>, seq: u16) -> Option<T> {
+    if !w.covers(seq) { return .None }
+    let at = w.spot(seq)
+    let old = std.mem.replace(mut w.slots[at], .None)
+    if old.is_none() { return .None }
+    w.held -= 1
+    if w.held == 0 {
+        w.last = w.first
+        return old
+    }
+    while w.slots[w.spot(w.first)].is_none() { w.first = plus(w.first, 1) }
+    while w.slots[w.spot(minus(w.last, 1))].is_none() { w.last = minus(w.last, 1) }
+    old
+}
+
+
+
+
+
+
