@@ -22,6 +22,8 @@ pub struct UiState {
     pub tracker_value: str = "",
     pub search: str = "",
     pub sort: str = "name",
+    pub group: str = "downloading",
+    pub drawer_open: bool = false,
     pub detail_id: str = "",
     pub detail_files: Vec<motrix.core.tasks.FileInfo> = [],
     pub pending: Option<str> = .None,
@@ -108,6 +110,20 @@ pub fn apply_click(mut state: UiState, name: str) -> bool {
     }
     if name == "detail-close" {
         state.detail_id = "".clone()
+        return true
+    }
+    if name.starts_with("group:") {
+        state.group = owned(name[6..name.len()])
+        state.view = .Downloads
+        return true
+    }
+    if name == "drawer-toggle" {
+        state.drawer_open = !state.drawer_open
+        return true
+    }
+    if name == "about" {
+        state.message = "Motrix 0.1.0 — Blood rewrite".clone()
+        state.drawer_open = false
         return true
     }
     if name == "sort-cycle" {

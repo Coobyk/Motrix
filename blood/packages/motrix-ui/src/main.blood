@@ -197,6 +197,7 @@ fn register_handlers(mut window: bloodui.Window, state: motrix.ui.state.UiState)
     for id in ["nav:dashboard", "nav:downloads", "nav:trackers", "nav:notifications", "nav:settings",
         "open-add", "add-cancel", "add-submit", "add-paused", "theme-toggle",
         "dismiss-message", "detail-close", "search-open", "search-clear", "sort-cycle", "act:pause-all", "act:resume-all", "act:clear",
+        "group:downloading", "group:waiting", "group:stopped", "drawer-toggle", "about", "refresh", "nav:trackers", "nav:notifications", "nav:settings", "nav:dashboard", "nav:downloads",
         "act:trackers-update", "tracker-open", "tracker-cancel", "tracker-submit",
         "act:notifications-read", "act:engine-restart",
         "filter:all", "filter:active", "filter:completed", "filter:error",

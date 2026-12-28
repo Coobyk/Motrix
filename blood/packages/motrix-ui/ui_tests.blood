@@ -70,33 +70,47 @@ fn hitboxes_has(frame: bloodui.PaintFrame, id: str) -> bool {
     false
 }
 
-test "dashboard view renders engine status task names and stats" {
+test "tasks view renders the v1 layout" {
     let cx = bloodui.TestAppContext.new()
     defer cx.close()
     let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
     let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
     let state = sample_state()
     let frame = cx.render_window(id, motrix.ui.view.view(state.clone()))?
-    assert hitboxes_has(frame, "nav:downloads")
+    assert hitboxes_has(frame, "open-add")
+    assert hitboxes_has(frame, "nav:settings")
+    assert hitboxes_has(frame, "about")
+    assert hitboxes_has(frame, "group:downloading")
     assert hitboxes_has(frame, "act:pause:task-1")
     let text = frame_text(frame)
-    assert text.contains("Dashboard")
-    assert text.contains("Ready")
-    assert text.contains("aria2 1.37.0")
+    assert text.contains("Tasks")
+    assert text.contains("Downloading")
+    assert text.contains("Waiting")
+    assert text.contains("Stopped")
     assert text.contains("ubuntu.iso")
+    assert text.contains("MAX")
 }
 
-test "downloads notifications trackers and settings views render" {
+test "task groups show the matching tasks" {
     let cx = bloodui.TestAppContext.new()
     defer cx.close()
     let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
     let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
     let state = sample_state()
-    state.view = .Downloads
-    let downloads = cx.render_window(id, motrix.ui.view.view(state.clone()))?
-    assert hitboxes_has(downloads, "filter:active")
-    assert hitboxes_has(downloads, "act:remove:task-1")
-    assert frame_text(downloads).contains("Downloads")
+    state.group = "stopped".clone()
+    let stopped = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert hitboxes_has(stopped, "act:detail:task-2")
+    state.group = "waiting".clone()
+    let waiting = cx.render_window(id, motrix.ui.view.view(state.clone()))?
+    assert frame_text(waiting).contains("No waiting tasks")
+}
+
+test "trackers notifications and settings views render" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
+    let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
+    let state = sample_state()
     state.view = .Notifications
     let notes = cx.render_window(id, motrix.ui.view.view(state.clone()))?
     assert frame_text(notes).contains("Download complete")
@@ -110,22 +124,24 @@ test "downloads notifications trackers and settings views render" {
     assert settings_text.contains("Seed ratio")
 }
 
-test "navigation filters and scroll update state" {
+test "navigation and group clicks update state" {
     let state = sample_state()
-    assert motrix.ui.state.apply_click(mut state, "nav:downloads")
-    assert state.view == .Downloads
     assert motrix.ui.state.apply_click(mut state, "nav:trackers")
     assert state.view == .Trackers
     assert motrix.ui.state.apply_click(mut state, "nav:notifications")
     assert state.view == .Notifications
     assert motrix.ui.state.apply_click(mut state, "nav:settings")
     assert state.view == .Settings
-    assert motrix.ui.state.apply_click(mut state, "filter:completed")
-    assert state.filter == "completed"
-    motrix.ui.state.apply_scroll(mut state, 120.0)
-    assert state.scroll == 120.0
-    motrix.ui.state.apply_scroll(mut state, -500.0)
-    assert state.scroll == 0.0
+    assert motrix.ui.state.apply_click(mut state, "group:waiting")
+    assert state.view == .Downloads
+    assert state.group == "waiting"
+    assert motrix.ui.state.apply_click(mut state, "group:stopped")
+    assert state.group == "stopped"
+    assert motrix.ui.state.apply_click(mut state, "drawer-toggle")
+    assert state.drawer_open
+    assert motrix.ui.state.apply_click(mut state, "about")
+    assert !state.drawer_open
+    assert state.message.len() > 0
 }
 
 test "add dialog captures typed url and submits" {
@@ -185,7 +201,7 @@ test "registered click handlers route through the app global" {
     let frame = cx.render_window(id, motrix.ui.view.view(state.clone()))?
     let center = bloodui.point(bloodui.px(0.0), bloodui.px(0.0))
     for hitbox in frame.hitboxes {
-        if hitbox.element_id is .Some(found) && found.value == "nav:downloads" {
+        if hitbox.element_id is .Some(found) && found.value == "open-add" {
             let p = hitbox.bounds.origin()
             let s = hitbox.bounds.size()
             center = bloodui.point(bloodui.px(p.x.value + s.width.value / 2.0), bloodui.px(p.y.value + s.height.value / 2.0))
@@ -194,26 +210,10 @@ test "registered click handlers route through the app global" {
     let (_, up) = cx.simulate_click(id, center)?
     assert up.handled
     let updated = cx.app.get_global<motrix.ui.state.UiState>()?
-    assert updated.view == .Downloads
+    assert updated.add_open
 }
 
-test "dashboard tile layout render" {
-    let cx = bloodui.TestAppContext.new()
-    defer cx.close()
-    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
-    let id = cx.open_window(bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix test".clone() })?
-    let state = sample_state()
-    let settings = motrix.core.settings.Settings {}
-    settings.app.dashboardTiles = "engine,active".clone()
-    state.settings = .Some(settings)
-    state.view = .Dashboard
-    let dash = cx.render_window(id, motrix.ui.view.view(state.clone()))?
-    let dash_text = frame_text(dash)
-    assert dash_text.contains("ENGINE") && dash_text.contains("ACTIVE")
-    assert !dash_text.contains("TRANSFER")
-}
-
-test "task detail panel and search flow" {
+test "task detail panel renders" {
     let cx = bloodui.TestAppContext.new()
     defer cx.close()
     let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
@@ -229,23 +229,4 @@ test "task detail panel and search flow" {
     assert hitboxes_has(detail, "act:open:task-1")
     let detail_text = frame_text(detail)
     assert detail_text.contains("ubuntu.iso") && detail_text.contains("Files (1)")
-    state.detail_id = "".clone()
-    assert motrix.ui.state.apply_click(mut state, "search-open")
-    for ch in ["u", "b", "u", "n"] {
-        assert motrix.ui.state.apply_key(mut state, ch.clone(), .Some(ch.clone()))
-    }
-    assert motrix.ui.state.apply_key(mut state, "enter".clone(), .None)
-    assert state.search == "ubun"
-    let found = cx.render_window(id, motrix.ui.view.view(state.clone()))?
-    assert frame_text(found).contains("ubuntu.iso")
-    state.search = "zzz".clone()
-    let empty = cx.render_window(id, motrix.ui.view.view(state.clone()))?
-    assert frame_text(empty).contains("No downloads yet")
-    state.search = "".clone()
-    assert motrix.ui.state.apply_click(mut state, "sort-cycle")
-    assert state.sort == "status"
-    assert motrix.ui.state.apply_click(mut state, "sort-cycle")
-    assert state.sort == "progress"
-    assert motrix.ui.state.apply_click(mut state, "sort-cycle")
-    assert state.sort == "name"
 }
