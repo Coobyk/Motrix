@@ -19,14 +19,14 @@ pub struct Palette {
 pub fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
-            bg: bloodui.rgb(0x202124),
-            panel: bloodui.rgb(0x2b2c2f),
-            panel2: bloodui.rgb(0x26272a),
-            rail: bloodui.rgb(0x000000),
+            bg: bloodui.rgb(0x1b1c1e),
+            panel: bloodui.rgb(0x242527),
+            panel2: bloodui.rgb(0x1f2022),
+            rail: bloodui.rgb(0x141516),
             text: bloodui.rgb(0xf2f2f3),
-            muted: bloodui.rgb(0x9a9aa0),
-            accent: bloodui.rgb(0x5b7cff),
-            border: bloodui.rgb(0x3a3b3f),
+            muted: bloodui.rgb(0x8e8f95),
+            accent: bloodui.rgb(0x7c8cff),
+            border: bloodui.rgb(0x313236),
             ok: bloodui.rgb(0x22c55e),
             warn: bloodui.rgb(0xf59e0b),
             err: bloodui.rgb(0xef4444),
@@ -35,14 +35,14 @@ pub fn palette(dark: bool) -> Palette {
         }
     } else {
         Palette {
-            bg: bloodui.rgb(0xf2f2f4),
+            bg: bloodui.rgb(0xf7f7f8),
             panel: bloodui.rgb(0xffffff),
-            panel2: bloodui.rgb(0xe9e9ec),
+            panel2: bloodui.rgb(0xf1f1f3),
             rail: bloodui.rgb(0xffffff),
             text: bloodui.rgb(0x1b1b1e),
             muted: bloodui.rgb(0x6b6b72),
             accent: bloodui.rgb(0x4f6fff),
-            border: bloodui.rgb(0xdadade),
+            border: bloodui.rgb(0xe4e4e8),
             ok: bloodui.rgb(0x16a34a),
             warn: bloodui.rgb(0xd97706),
             err: bloodui.rgb(0xdc2626),
@@ -110,11 +110,20 @@ fn rail(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
 }
 
 fn tasks_panel(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
-    bloodui.div().flex_col().w(.Px(230.0)).h_full().p(14.0).gap(6.0).bg(p.panel2)
-        .child(t("Tasks", 17.0, p.text).px(8.0).py(6.0))
+    let s = state.stats.clone() ?? motrix.core.tasks.Stats {
+        active: 0, waiting: 0, stopped: 0, downloadSpeed: 0, uploadSpeed: 0,
+        totalDownloaded: 0, totalUploaded: 0, downloading: 0, seeding: 0,
+        completed: 0, error: 0, paused: 0, queued: 0, taskCount: 0,
+    }
+    bloodui.div().flex_col().w(.Px(220.0)).h_full().p(12.0).gap(4.0).bg(p.panel2)
+        .child(t("Tasks", 16.0, p.text).px(10.0).py(8.0))
         .child(group_item(state.clone(), "downloading".clone(), "▶", "Downloading", p))
         .child(group_item(state.clone(), "waiting".clone(), "❙❙", "Waiting", p))
         .child(group_item(state.clone(), "stopped".clone(), "■", "Stopped", p))
+        .child(bloodui.div().flex_1())
+        .child(bloodui.div().flex_col().gap(2.0).px(10.0).py(8.0)
+            .child(tm("${motrix.core.util.format_speed(s.downloadSpeed.to_i64())} ↓", 11.0, p.muted))
+            .child(tm("${motrix.core.util.format_speed(s.uploadSpeed.to_i64())} ↑", 11.0, p.muted)))
 }
 
 fn task_card(task: motrix.core.db.Task, lang: str, p: Palette) -> bloodui.Div {
@@ -148,9 +157,9 @@ fn task_card(task: motrix.core.db.Task, lang: str, p: Palette) -> bloodui.Div {
             .child(actions))
         .child(progress_bar(task.progress.to_f32(), p))
         .child(bloodui.div().flex_row().items_center()
-            .child(t(left, 11.0, p.muted))
+            .child(tm(left, 11.0, p.muted))
             .child(bloodui.div().flex_1())
-            .child(t(right, 11.0, p.muted)))
+            .child(tm(right, 11.0, p.muted)))
 }
 
 fn tasks_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
@@ -172,18 +181,6 @@ fn tasks_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         mut_list
     }
     bloodui.div().flex_col().flex_1().child(head).child(bloodui.div().h(.Px(1.0)).w_full().bg(p.border)).child(body)
-}
-
-fn speed_badge(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
-    let s = state.stats.clone() ?? motrix.core.tasks.Stats {
-        active: 0, waiting: 0, stopped: 0, downloadSpeed: 0, uploadSpeed: 0,
-        totalDownloaded: 0, totalUploaded: 0, downloading: 0, seeding: 0,
-        completed: 0, error: 0, paused: 0, queued: 0, taskCount: 0,
-    }
-    bloodui.div().absolute().bottom(.Px(16.0)).right(.Px(20.0)).flex_row().items_center().gap(10.0)
-        .px(12.0).py(6.0).rounded_full().bg(p.pill).border_color(p.border).border_1()
-        .child(t("MAX", 10.0, p.accent))
-        .child(t("${motrix.core.util.format_speed(s.uploadSpeed.to_i64())} / ${motrix.core.util.format_speed(s.downloadSpeed.to_i64())}", 11.0, p.text))
 }
 
 fn drawer(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
@@ -217,6 +214,12 @@ fn status_label(lang: str, status: str) -> str {
 
 fn t(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
     bloodui.text(s.clone()).font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist".clone() })
+}
+
+fn tm(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text(s.clone()).font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist Mono".clone() })
 }
 
 fn btn(label: str, id: str, p: Palette, primary: bool) -> bloodui.Div {
@@ -448,8 +451,7 @@ pub fn view(state: motrix.ui.state.UiState) -> bloodui.Div {
     let root = bloodui.div().relative().flex_row().size_full().bg(p.bg).text_color(p.text)
         .child(rail(state.clone(), p))
         .child(tasks_panel(state.clone(), p))
-        .child(bloodui.div().flex_col().flex_1().h_full().px(22.0).pt(16.0).pb(54.0).child(center))
-        .child(speed_badge(state.clone(), p))
+        .child(bloodui.div().flex_col().flex_1().h_full().px(22.0).py(16.0).child(center))
     if state.add_open {
         root.child(add_dialog(state, p))
     } else if state.detail_id.len() > 0 {

@@ -116,19 +116,19 @@ full table):
 - **Browser web UI** — intentionally not ported; the native BloodUI desktop
   app is the UI.
 - **OS tray icon / native menus** — Blood's `ui` package has no tray or menu
-  API. The BloodUI window ships an in-window menu bar (New Download, view
-  switches, Pause all/Resume all/Clear) instead; autostart, handler
-  registration and URI parsing are implemented.
+  API. The BloodUI window has a left icon rail (add, settings, about) and a
+  Tasks panel grouped into Downloading / Waiting / Stopped with card-level
+  actions instead; autostart, handler registration and URI parsing are
+  implemented.
 - **Plugin system** — not ported yet (upstream's QuickJS plugin sandbox and
   marketplace are deferred).
 - **Native messaging / WebSocket extension protocol** — the bridge is an HTTP
   polling API; upstream media sniffing in the browser is not included.
-- **HLS/DASH segment muxing** — media resolution hands the direct URL to
-  aria2 or `yt-dlp`; the port does not reimplement segment assembly.
 - **Upstream's aria2 SQLite fork** (motrixapp/aria2) — the port uses stock
   `aria2c`.
-- **Tray icon / native menus** — no API in Blood `ui`.
-- **Windows/macOS installers** — Linux packaging only so far.
+- **Windows/macOS installers** — packaging scripts exist under
+  `packaging/macos` and `packaging/windows`, but they are untested and Linux
+  is the verified platform.
 
 ## Build and run
 
@@ -140,7 +140,7 @@ packages — no system `aria2c` is needed. Linux x86_64 is the verified platform
 cd blood
 blood pkg lock            # once; packages are pinned in package.lock
 blood check
-blood test                # 41 tests (core + BloodUI + aria2)
+blood test                # 44 tests (core + BloodUI + aria2)
 blood build aria2.cli.main -o ./build/aria2c
 blood build motrix.cli.main -o ./build/motrix
 blood build motrix.cli.bt.main -o ./build/motrix-bt

@@ -88,7 +88,7 @@ test "tasks view renders the v1 layout" {
     assert text.contains("Waiting")
     assert text.contains("Stopped")
     assert text.contains("ubuntu.iso")
-    assert text.contains("MAX")
+    assert text.contains("↓")
 }
 
 test "task groups show the matching tasks" {
