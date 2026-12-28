@@ -6,7 +6,7 @@
 - Port: the standalone Blood workspace in [`blood/`](blood/README.md).
 - Spec: [`spec/`](spec/README.md).
 - Verified: fresh Heaven sandbox (Ubuntu, Blood 0.0.24, Clang 21):
-  `blood pkg fetch`, `blood check`, `blood test` (43/43), builds of `aria2c`,
+  `blood pkg fetch`, `blood check`, `blood test` (44/44), builds of `aria2c`,
   `motrix`, `motrix-bt`, `motrix-bt-seed` and `motrix-ui`, and
   `tests/integration.sh` (CLI download via the Blood aria2c engine, aria2
   JSON-RPC conformance, checksum failure, cookies/conditional-get, FTP

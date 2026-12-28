@@ -11,7 +11,7 @@ blood pkg lock
 ./scripts/check.sh          # fetch + check + test + build
 # or individually:
 blood check
-blood test                  # 43 tests (core + BloodUI + aria2)
+blood test                  # 44 tests (core + BloodUI + aria2)
 blood build aria2.cli.main -o ./build/aria2c
 blood build motrix.cli.main -o ./build/motrix
 blood build motrix.cli.bt.main -o ./build/motrix-bt

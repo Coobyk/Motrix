@@ -440,12 +440,104 @@ fn finish_err(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, o: 
     run_hook(o, o.on_download_error.clone(), gid, out_path)
 }
 
+
+fn shq(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(39)
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 39 { b.push_str("'\\''") } else { b.push_byte(c) }
+        i += 1
+    }
+    b.push_byte(39)
+    b.to_str() ?? "''"
+}
+
+fn tool_exists(name: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command("sh".clone())
+    std.sys.arg(mut c, "-c".clone())
+    std.sys.arg(mut c, "command -v ${name} >/dev/null 2>&1".clone())
+    try { let _ = std.sys.Process.run(c)?; true } catch { _ => false }
+}
+
+fn run_ftps(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, task: aria2.task.Task) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let gid = task.gid.clone()
+    let o = task.options.clone()
+    let _ = aria2.util.ensure_dir(o.dir.clone())
+    let name0 = if o.out.len() > 0 { aria2.util.sanitize_name(o.out.clone()) } else { aria2.util.sanitize_name(aria2.util.url_basename(task.url.clone())) }
+    let out_path = std.path.join(o.dir.clone(), name0.clone())
+    let _ = aria2.manager.set_resolved(state, gid.clone(), name0.clone(), 0, Vec.new<aria2.task.Segment>(), task.url.clone())
+    if !tool_exists("curl".clone()) {
+        aria2.manager.set_status(state, gid, "error".clone(), 1, "curl is required for FTPS")
+        return
+    }
+    let c = std.sys.command("curl".clone())
+    std.sys.arg(mut c, "--fail".clone())
+    std.sys.arg(mut c, "--location".clone())
+    std.sys.arg(mut c, "--silent".clone())
+    std.sys.arg(mut c, "--show-error".clone())
+    std.sys.arg(mut c, "--user-agent".clone())
+    std.sys.arg(mut c, o.user_agent.clone())
+    std.sys.arg(mut c, "--output".clone())
+    std.sys.arg(mut c, out_path.clone())
+    std.sys.arg(mut c, task.url.clone())
+    let ok = try { let _ = std.sys.Process.run(c)?; true } catch { _ => false }
+    if ok {
+        let size: u64 = try { std.sys.Fs.lstat(out_path.clone())?.len } catch { _ => 0 }
+        aria2.manager.update_progress(state, gid.clone(), size, 0, 1)
+        aria2.manager.set_status(state, gid, "complete".clone(), 0, "")
+    } else {
+        aria2.manager.set_status(state, gid, "error".clone(), 1, "FTPS download failed")
+    }
+}
+
+fn run_sftp(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, task: aria2.task.Task) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let gid = task.gid.clone()
+    let o = task.options.clone()
+    let _ = aria2.util.ensure_dir(o.dir.clone())
+    let rewritten = "ftp://${task.url[7..task.url.len()]}"
+    let u = aria2.ftp.parse_url(rewritten)
+    if !u.ok {
+        aria2.manager.set_status(state, gid, "error".clone(), 1, "invalid SFTP URL")
+        return
+    }
+    let name0 = if o.out.len() > 0 { aria2.util.sanitize_name(o.out.clone()) } else { aria2.util.sanitize_name(u.name.clone()) }
+    let out_path = std.path.join(o.dir.clone(), name0.clone())
+    let _ = aria2.manager.set_resolved(state, gid.clone(), name0.clone(), 0, Vec.new<aria2.task.Segment>(), task.url.clone())
+    if !tool_exists("sftp".clone()) {
+        aria2.manager.set_status(state, gid, "error".clone(), 1, "sftp (OpenSSH) is required for SFTP")
+        return
+    }
+    let target = "${u.user}@${u.host}"
+    let script = "printf 'get \"%s\" \"%s\"\n' ${shq(u.path.clone())} ${shq(out_path.clone())} | sftp -q -b - -o BatchMode=yes -o StrictHostKeyChecking=accept-new -P ${u.port} ${shq(target)}"
+    let c = std.sys.command("sh".clone())
+    std.sys.arg(mut c, "-c".clone())
+    std.sys.arg(mut c, script)
+    let ok = try { let _ = std.sys.Process.run(c)?; true } catch { _ => false }
+    if ok {
+        let size: u64 = try { std.sys.Fs.lstat(out_path.clone())?.len } catch { _ => 0 }
+        aria2.manager.update_progress(state, gid.clone(), size, 0, 1)
+        aria2.manager.set_status(state, gid, "complete".clone(), 0, "")
+    } else {
+        aria2.manager.set_status(state, gid, "error".clone(), 1, "SFTP download failed")
+    }
+}
+
 pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, task: aria2.task.Task) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio, std.os.Libc } {
     let gid = task.gid.clone()
     let o = task.options.clone()
     let started_ms = aria2.util.now_ms()
     if std.text.lower(task.url.clone()).starts_with("ftp://") {
         aria2.ftp.run_task(state, task)
+        return
+    }
+    if std.text.lower(task.url.clone()).starts_with("ftps://") {
+        run_ftps(state, task)
+        return
+    }
+    if std.text.lower(task.url.clone()).starts_with("sftp://") {
+        run_sftp(state, task)
         return
     }
     run_hook(o.clone(), o.on_download_start.clone(), gid.clone(), task.url.clone())

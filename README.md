@@ -55,7 +55,8 @@ upstream does), and BitTorrent uses
   for server/NAS use (no browser UI).
 - **FTP downloads** — `ftp://` URLs (anonymous or `user:pass@host`, passive
   mode with `EPSV` and `PASV` fallback, `REST` resume) are handled by the
-  Blood aria2 engine (no FTPS/SFTP).
+  Blood aria2 engine. `ftps://` downloads run through `curl` and `sftp://` through
+  OpenSSH `sftp` (`BatchMode`, `accept-new` host keys) when those tools are on PATH.
 - **aria2 CLI parity** — `--daemon` (background process), `--lowest-speed-limit`
   (error 5), `--max-download-result` pruning, checksum, cookies, conditional-get
   and on-download hooks.
@@ -274,7 +275,7 @@ Clang 21):
 
 - `blood pkg fetch` — 8 verified dependencies
 - `blood check` — ok
-- `blood test` — 43/43 passing (core, 9 headless BloodUI, aria2 rewrite)
+- `blood test` — 44/44 passing (core, 9 headless BloodUI, aria2 rewrite)
 - `tests/integration.sh` — all 8 groups pass (CLI, RPC protocol, checksum,
   cookies/conditional-get, FTP, torrent creator, BitTorrent transfer, HTTP API)
 - `blood build motrix.cli.main` — builds the `motrix` binary

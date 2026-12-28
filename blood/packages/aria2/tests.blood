@@ -243,3 +243,9 @@ test "ftp url parsing" {
     assert a.ok && a.user == "anonymous" && a.port == 21 && a.name == "a.bin"
     assert !aria2.ftp.parse_url("http://example.com/a").ok
 }
+
+test "ftps and sftp urls are accepted" {
+    assert aria2.manager.valid_url("ftps://example.com/file.bin")
+    assert aria2.manager.valid_url("sftp://user@example.com/file.bin")
+    assert !aria2.manager.valid_url("gopher://example.com/file")
+}
