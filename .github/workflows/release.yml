@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (must already exist)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ensure release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Motrix $TAG" --generate-notes
+          fi
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Blood toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.24
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Test
+        working-directory: blood
+        run: blood test
+
+      - name: Build release
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          blood build --release aria2.cli.main -o ./build/aria2c
+          blood build --release motrix.cli.main -o ./build/motrix
+          blood build --release motrix.cli.bt.main -o ./build/motrix-bt
+          blood build --release motrix.cli.bt_seed.main -o ./build/motrix-bt-seed
+          blood build --release motrix.ui.main -o ./build/motrix-ui
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist/motrix-linux-x86_64
+          cp blood/build/aria2c dist/motrix-linux-x86_64/aria2c
+          cp blood/build/motrix dist/motrix-linux-x86_64/motrix
+          cp blood/build/motrix-bt dist/motrix-linux-x86_64/motrix-bt
+          cp blood/build/motrix-bt-seed dist/motrix-linux-x86_64/motrix-bt-seed
+          cp blood/build/motrix-ui dist/motrix-linux-x86_64/motrix-ui
+          cp README.md dist/motrix-linux-x86_64/README.md
+          (cd dist && tar -czf motrix-linux-x86_64.tar.gz motrix-linux-x86_64 && sha256sum motrix-linux-x86_64.tar.gz > motrix-linux-x86_64.tar.gz.sha256)
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+        run: gh release upload "$TAG" dist/motrix-linux-x86_64.tar.gz dist/motrix-linux-x86_64.tar.gz.sha256 --clobber
