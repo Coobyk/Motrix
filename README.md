@@ -132,7 +132,7 @@ packages — no system `aria2c` is needed. Linux x86_64 is the verified platform
 cd blood
 blood pkg lock            # once; packages are pinned in package.lock
 blood check
-blood test                # 40 tests (core + BloodUI + aria2)
+blood test                # 41 tests (core + BloodUI + aria2)
 blood build aria2.cli.main -o ./build/aria2c
 blood build motrix.cli.main -o ./build/motrix
 blood build motrix.cli.bt.main -o ./build/motrix-bt
