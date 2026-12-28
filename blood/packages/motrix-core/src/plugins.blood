@@ -14,6 +14,7 @@ pub struct PluginManifest {
     pub permissions: Vec<str> = Vec.new(),
     pub env: Vec<str> = Vec.new(),
     pub timeoutSec: u64 = 30,
+    pub sandbox: bool = true,
 }
 
 @derive(std.Json)
@@ -147,7 +148,15 @@ pub fn run_event(s: motrix.core.settings.Settings, event: str, task_id: str, tas
         }
         let log = std.path.join(logs.clone(), "plugin-${m.id}.log".clone())
         let inner = "${env}; ${m.command} >> ${sh_quote(log)} 2>&1"
-        let script = if m.timeoutSec > 0 { "timeout ${m.timeoutSec} sh -c ${sh_quote(inner)}" } else { inner }
+        let runner = if m.sandbox {
+            let work = std.path.join(motrix.core.paths.home(), "plugin-work/${m.id}".clone())
+            let _ = motrix.core.paths.ensure_dir(work.clone())
+            let prelude = "cd ${sh_quote(work.clone())}; ulimit -f 102400 2>/dev/null || true; ulimit -t 10 2>/dev/null || true; umask 077; ${inner}"
+            "env -i PATH=/usr/bin:/bin HOME=${sh_quote(work.clone())} TMPDIR=${sh_quote(work.clone())} sh -c ${sh_quote(prelude)}"
+        } else {
+            "sh -c ${sh_quote(inner)}"
+        }
+        let script = if m.timeoutSec > 0 { "timeout ${m.timeoutSec} ${runner}" } else { runner }
         let c = std.sys.command("sh".clone())
         std.sys.arg(mut c, "-c".clone())
         std.sys.arg(mut c, script)

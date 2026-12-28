@@ -79,9 +79,9 @@ Recently closed gaps (implemented in the Blood port, see `PARITY.md`):
 
 - Plugin manifests with `onAdded`/`onCompleted`/`onError` shell hooks,
   install/enable/disable/remove, a BloodUI Plugins view, plus manifest `env`,
-  `permissions` (shell gate), `timeoutSec`, captured hook logs and
-  `motrix plugins logs`/`test` (declarative hooks instead of the QuickJS
-  sandbox).
+  `permissions` (shell gate), `timeoutSec`, captured hook logs, sandbox mode
+  (cleared env, per-plugin work dir, ulimit caps) and `motrix plugins logs`/`test`
+  (declarative hooks instead of the QuickJS sandbox).
 - Browser-extension bridge over HTTP polling (`/api/bridge/*`) plus device-code
   operator pairing (`/api/pair/*`).
 - NAT-PMP packet codec and `natpmpc`/`upnpc` status; GeoIP MMDB reader,

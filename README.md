@@ -109,7 +109,9 @@ upstream does), and BitTorrent uses
   BloodUI Plugins view). Hooks run in a hardened environment: optional
   `permissions` gate (must list `shell`), manifest `env` entries, a per-hook
   `timeoutSec`, output captured to `logs/plugin-<id>.log`, plus
-  `motrix plugins logs <id>` and `motrix plugins test`.
+  `motrix plugins logs <id>` and `motrix plugins test`. With `sandbox: true`
+  (default) hooks run under `env -i` in a per-plugin work dir with a minimal
+  PATH/HOME/TMPDIR, `ulimit -f`/`-t` caps and `umask 077`.
 - **NAT mapping** — NAT-PMP packet codec + status via `natpmpc`/`upnpc`
   (`motrix nat`, `GET /api/nat`).
 - **Auto-update** — manifest check and checksum-verified download
