@@ -11,6 +11,7 @@ RPC_PORT="${RPC_PORT:-18291}"
 API_PORT="${API_PORT:-18292}"
 COOKIE_PORT="${COOKIE_PORT:-18293}"
 FTP_PORT="${FTP_PORT:-18294}"
+DAEMON_PORT="${DAEMON_PORT:-18295}"
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   mkdir -p "$DIST"
@@ -370,6 +371,23 @@ echo "$log" | grep -q 'hook:hello:added' || { echo "plugin hook log missing: $lo
 "$DIST/motrix" plugins test >/dev/null
 sleep 0.5
 "$DIST/motrix" plugins logs hook-env | grep -q 'hook:hello:test' || { echo "plugin test hook missing"; exit 1; }
+echo "  ok"
+
+echo "[12] aria2 daemon + lowest-speed-limit"
+"$DIST/aria2c" --daemon --enable-rpc --rpc-listen-port="$DAEMON_PORT" --rpc-secret=secret --quiet
+sleep 0.9
+dv=$(curl -s -X POST "http://127.0.0.1:$DAEMON_PORT/jsonrpc" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"aria2.getVersion","params":["token:secret"]}')
+echo "$dv" | grep -q '1.37.0' || { echo "daemon did not start: $dv"; exit 1; }
+curl -s -X POST "http://127.0.0.1:$DAEMON_PORT/jsonrpc" -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"aria2.shutdown","params":["token:secret"]}' >/dev/null
+resp3=$(rpc "aria2.addUri" "[\"$URL\"], {\"dir\":\"$TMP/slow\", \"max-download-limit\":\"1M\", \"lowest-speed-limit\":\"2M\"}")
+gid3=$(echo "$resp3" | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"])')
+st3=""
+for _ in $(seq 1 80); do
+  st3=$(rpc "aria2.tellStatus" "\"$gid3\"" | python3 -c 'import sys,json; d=json.load(sys.stdin)["result"]; print(d["status"]+":"+str(d.get("errorCode","0")))')
+  case "$st3" in error:5) break;; esac
+  sleep 0.3
+done
+[ "$st3" = "error:5" ] || { echo "lowest-speed-limit failed: $st3"; exit 1; }
 echo "  ok"
 
 echo "[6] HTTP API"

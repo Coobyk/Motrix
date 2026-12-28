@@ -23,6 +23,9 @@ pub struct Options {
     pub http_user: str = "",
     pub http_passwd: str = "",
     pub checksum: str = "",
+    pub lowest_speed_limit: u64 = 0,
+    pub max_download_result: u64 = 1000,
+    pub daemon: bool = false,
     pub conditional_get: bool = false,
     pub load_cookies: str = "",
     pub save_cookies: str = "",
@@ -67,6 +70,7 @@ pub fn is_value_flag(name: str) -> bool {
         || name == "rpc-allow-origin-all" || name == "rpc-max-request-size"
         || name == "on-download-start" || name == "on-download-complete"
         || name == "on-download-error" || name == "load-cookies" || name == "save-cookies"
+        || name == "max-download-result"
 }
 
 fn clamp_u64(value: u64, lo: u64, hi: u64) -> u64 {
@@ -161,6 +165,18 @@ pub fn apply(mut o: Options, name: str, value: str) -> bool {
     }
     if name == "checksum" {
         o.checksum = motrix_owned(v)
+        return true
+    }
+    if name == "lowest-speed-limit" {
+        o.lowest_speed_limit = motrix_size(v) ?? o.lowest_speed_limit
+        return true
+    }
+    if name == "max-download-result" {
+        o.max_download_result = clamp_u64(motrix_size(v) ?? o.max_download_result, 0, 1000000)
+        return true
+    }
+    if name == "daemon" {
+        o.daemon = motrix_parse_bool(v) ?? true
         return true
     }
     if name == "conditional-get" {
@@ -272,6 +288,7 @@ pub fn parse(args: Vec<str>) -> CliArgs {
             let known = is_value_flag(name) || name == "enable-rpc" || name == "continue"
                 || name == "allow-overwrite" || name == "auto-file-renaming"
                 || name == "rpc-listen-all" || name == "quiet" || name == "conditional-get"
+                || name == "daemon"
             if !known && eq is .None && i + 1 < args.len() {
                 // Unknown option without '=': leave a following URI alone.
                 let _ = a

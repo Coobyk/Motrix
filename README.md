@@ -56,6 +56,9 @@ upstream does), and BitTorrent uses
 - **FTP downloads** — `ftp://` URLs (anonymous or `user:pass@host`, passive
   mode with `EPSV` and `PASV` fallback, `REST` resume) are handled by the
   Blood aria2 engine (no FTPS/SFTP).
+- **aria2 CLI parity** — `--daemon` (background process), `--lowest-speed-limit`
+  (error 5), `--max-download-result` pruning, checksum, cookies, conditional-get
+  and on-download hooks.
 - **XML-RPC** — the Blood aria2 engine also serves aria2's XML-RPC protocol at
   `POST /rpc` (method calls, simple values, arrays, structs, faults).
 - **Metalink** — `aria2.addMetalink` (base64 metalink over RPC) and `metalink:`

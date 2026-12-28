@@ -122,3 +122,4 @@ this rewrite.
 | 9 | XML-RPC `aria2.getVersion` and `aria2.addUri` over `POST /rpc` |
 | 10 | Metalink via JSON-RPC `aria2.addMetalink` and `metalink:` URI (SHA-256 match) |
 | 11 | Plugin hook env, permissions gate, log capture and `plugins test` |
+| 12 | aria2 `--daemon` RPC server and `--lowest-speed-limit` failure (error 5) |

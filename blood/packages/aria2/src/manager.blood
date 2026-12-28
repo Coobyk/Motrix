@@ -28,6 +28,27 @@ pub fn valid_url(u: str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ftp://")
 }
 
+fn prune_stopped(mut m: Manager) {
+    let max = if m.global.max_download_result == 0 { 1000u64 } else { m.global.max_download_result }
+    let stopped: u64 = 0
+    for t in m.tasks {
+        if t.status == "complete" || t.status == "error" || t.status == "removed" { stopped += 1 }
+    }
+    if stopped <= max { return }
+    let to_remove = stopped - max
+    let kept = Vec.new<aria2.task.Task>()
+    let removed: u64 = 0
+    for t in m.tasks {
+        let is_stopped = t.status == "complete" || t.status == "error" || t.status == "removed"
+        if is_stopped && removed < to_remove {
+            removed += 1
+        } else {
+            kept.push(t.clone())
+        }
+    }
+    m.tasks = kept
+}
+
 pub fn add_uri(state: std.sync.Shared<std.sync.Mutex<Manager>>, urls: Vec<str>, patch: aria2.options.Options, paused: bool) -> str needs { std.sys.Clock } {
     let valid = Vec.new<str>()
     for u in urls {
@@ -41,6 +62,7 @@ pub fn add_uri(state: std.sync.Shared<std.sync.Mutex<Manager>>, urls: Vec<str>, 
         let mut_task = aria2.task.new_task(gid.clone(), valid.clone(), opts)
         if paused { mut_task.status = "paused".clone() }
         m.tasks.push(mut_task.clone())
+        prune_stopped(mut m)
         mut_task
     })
     let _ = task
@@ -69,6 +91,7 @@ pub fn merge_options(base: aria2.options.Options, patch: aria2.options.Options) 
     o.http_user = patch.http_user.clone()
     o.http_passwd = patch.http_passwd.clone()
     o.checksum = patch.checksum.clone()
+    o.lowest_speed_limit = patch.lowest_speed_limit
     o.on_download_start = patch.on_download_start.clone()
     o.on_download_complete = patch.on_download_complete.clone()
     o.on_download_error = patch.on_download_error.clone()

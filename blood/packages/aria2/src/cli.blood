@@ -35,6 +35,8 @@ fn usage() needs { std.sys.Stdio } {
     out("  --rpc-listen-all              Bind RPC on all interfaces\n")
     out("  --rpc-secret=SECRET           Require token:<secret> for RPC calls\n")
     out("  --quiet                       Do not print progress\n")
+    out("  --daemon                      Run in the background\n")
+    out("  --lowest-speed-limit=SPEED    Abort when average speed is below this\n")
     out("  --version, -v                 Show version\n")
     out("  --help, -h                    Show this help\n")
 }
@@ -124,6 +126,47 @@ fn run_rpc(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: 
     code
 }
 
+fn sh_quote(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(39)
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 39 { b.push_str("'\\''") } else { b.push_byte(c) }
+        i += 1
+    }
+    b.push_byte(39)
+    b.to_str() ?? "''"
+}
+
+fn exe_path() -> str needs { std.os.Libc } {
+    let dir_opt = try { Option.Some(std.os.DirFd.open_dir("/proc/self".clone())?) } catch { _ => Option.None<std.os.DirFd> }
+    let dir = match dir_opt {
+        .Some(d) => d,
+        .None => return "".clone(),
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let buf: [u8; 4096] = [0u8; 4096]
+    let n = try { std.os.readlinkat(dir, "exe".clone(), mut buf)? } catch { _ => return "".clone() }
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(buf[0..n])
+    b.to_str() ?? ""
+}
+
+fn daemonize(args: Vec<str>) -> bool needs { std.os.Libc, std.sys.Process } {
+    let exe = exe_path()
+    if exe.len() == 0 { return false }
+    let cmdline = "ARIA2_DAEMON=1 nohup ${sh_quote(exe)}"
+    for a in args {
+        cmdline = "${cmdline} ${sh_quote(a.clone())}"
+    }
+    let script = "${cmdline} >> /dev/null 2>&1 &"
+    let sh = std.sys.command("sh".clone())
+    std.sys.arg(mut sh, "-c".clone())
+    std.sys.arg(mut sh, script)
+    try { let _ = std.sys.Process.run(sh)?; true } catch { _ => false }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
         let argv = std.os.args()
@@ -133,6 +176,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             args.push(aria2.util.owned(argv.get_view(i) ?? ""))
             i = i + 1
         }
+        let raw_args = args.clone()
         let parsed = aria2.options.parse(args)
         if parsed.show_version {
             out("${version_text()}\n")
@@ -143,6 +187,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             return 0
         }
         let opts = parsed.options
+        if opts.daemon && (std.sys.Env.var("ARIA2_DAEMON") ?? "") != "1" {
+            if daemonize(raw_args.clone()) { return 0 }
+        }
         let state = aria2.manager.new_shared(opts.clone(), opts.save_session.clone())
         // positional URIs
         let bad_uri = false
