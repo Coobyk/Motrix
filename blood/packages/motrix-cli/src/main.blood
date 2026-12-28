@@ -632,8 +632,25 @@ fn cmd_plugins(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { s
         let id = motrix.core.util.owned(pos.get_view(1) ?? "")
         let r = motrix.core.plugins.set_enabled(id, sub == "enable")
         if r.ok { out("${r.message}\n"); 0 } else { set_err(r.message) }
+    } else if sub == "logs" {
+        let id = motrix.core.util.owned(pos.get_view(1) ?? "")
+        let path = std.path.join(motrix.core.paths.logs_dir(), "plugin-${id}.log".clone())
+        let text = try { std.sys.Fs.read_text(path.clone())? } catch { _ => "" }
+        if text.len() == 0 { out("no log output yet for $id\n"); return 0 }
+        let lines = text.lines()
+        let start = if lines.len() > 40 { lines.len() - 40 } else { 0 }
+        let i = start
+        while i < lines.len() {
+            out("${lines.get_view(i) ?? ""}\n")
+            i += 1
+        }
+        0
+    } else if sub == "test" {
+        motrix.core.plugins.run_event(s, "test".clone(), "test".clone(), "test".clone(), "".clone())
+        out("plugin hook test dispatched\n")
+        0
     } else {
-        set_err("usage: motrix plugins [list|install FILE|remove ID|enable ID|disable ID]")
+        set_err("usage: motrix plugins [list|install FILE|remove ID|enable ID|disable ID|logs ID|test]")
     }
 }
 

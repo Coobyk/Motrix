@@ -355,6 +355,23 @@ stm2=$(wait_task_status "m2.bin")
 [ -f "$TMP/metalink-dl/m2.bin" ] || { echo "motrix metalink output missing"; exit 1; }
 echo "  ok"
 
+echo "[11] Plugins: env, permissions, logs, test hook"
+mkdir -p "$TMP/plug"
+cat > "$TMP/plug/plugin.json" <<'PJ'
+{"id":"hook-env","name":"Hook Env","version":"1.0.0","description":"log env","command":"echo hook:$MY_VAR:$MOTRIX_EVENT","onAdded":true,"onCompleted":true,"onError":false,"enabled":true,"permissions":["shell"],"env":["MY_VAR=hello"],"timeoutSec":5}
+PJ
+"$DIST/motrix" settings set plugins.allowShell true >/dev/null
+"$DIST/motrix" plugins install "$TMP/plug/plugin.json" >/dev/null
+cp "$TMP/www/data.bin" "$TMP/www/hook.bin"
+"$DIST/motrix" add "http://127.0.0.1:18290/hook.bin" --dir "$TMP/hook-dl" >/dev/null
+sleep 1
+log=$("$DIST/motrix" plugins logs hook-env)
+echo "$log" | grep -q 'hook:hello:added' || { echo "plugin hook log missing: $log"; exit 1; }
+"$DIST/motrix" plugins test >/dev/null
+sleep 0.5
+"$DIST/motrix" plugins logs hook-env | grep -q 'hook:hello:test' || { echo "plugin test hook missing"; exit 1; }
+echo "  ok"
+
 echo "[6] HTTP API"
 "$DIST/motrix" serve --port "$API_PORT" >"$TMP/serve.log" 2>&1 &
 API_PID=$!

@@ -11,6 +11,9 @@ pub struct PluginManifest {
     pub onCompleted: bool = false,
     pub onError: bool = false,
     pub enabled: bool = true,
+    pub permissions: Vec<str> = Vec.new(),
+    pub env: Vec<str> = Vec.new(),
+    pub timeoutSec: u64 = 30,
 }
 
 @derive(std.Json)
@@ -130,14 +133,24 @@ fn sh_quote(s: str) -> str {
 
 pub fn run_event(s: motrix.core.settings.Settings, event: str, task_id: str, task_name: str, info_hash: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     if !s.plugins.enabled || !s.plugins.allowShell { return }
+    let logs = motrix.core.paths.logs_dir()
+    let _ = motrix.core.paths.ensure_dir(logs.clone())
     for m in list() {
         if !m.enabled || m.command.trim().len() == 0 { continue }
-        let should = (event == "added" && m.onAdded) || (event == "completed" && m.onCompleted) || (event == "error" && m.onError)
+        if m.permissions.len() > 0 && !m.permissions.contains("shell".clone()) { continue }
+        let should = event == "test" || (event == "added" && m.onAdded) || (event == "completed" && m.onCompleted) || (event == "error" && m.onError)
         if !should { continue }
-        let line = "MOTRIX_EVENT=${sh_quote(event.clone())} MOTRIX_TASK_ID=${sh_quote(task_id.clone())} MOTRIX_TASK_NAME=${sh_quote(task_name.clone())} MOTRIX_INFO_HASH=${sh_quote(info_hash.clone())} ${m.command}"
+        let env = "export MOTRIX_EVENT=${sh_quote(event.clone())} MOTRIX_TASK_ID=${sh_quote(task_id.clone())} MOTRIX_TASK_NAME=${sh_quote(task_name.clone())} MOTRIX_INFO_HASH=${sh_quote(info_hash.clone())} MOTRIX_PLUGIN_ID=${sh_quote(m.id.clone())}"
+        for kv in m.env {
+            let t = kv.trim()
+            if t.contains("=") && !t.starts_with("-") { env = "${env}; export ${t}" }
+        }
+        let log = std.path.join(logs.clone(), "plugin-${m.id}.log".clone())
+        let inner = "${env}; ${m.command} >> ${sh_quote(log)} 2>&1"
+        let script = if m.timeoutSec > 0 { "timeout ${m.timeoutSec} sh -c ${sh_quote(inner)}" } else { inner }
         let c = std.sys.command("sh".clone())
         std.sys.arg(mut c, "-c".clone())
-        std.sys.arg(mut c, line)
+        std.sys.arg(mut c, script)
         let _ = try { let _ = std.sys.Process.run(c)?; () } catch { _ => () }
     }
 }

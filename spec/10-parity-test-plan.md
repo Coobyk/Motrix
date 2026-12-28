@@ -121,3 +121,4 @@ this rewrite.
 | 8 | FTP download through the Blood aria2 engine (local Python FTP server, SHA-256 match) |
 | 9 | XML-RPC `aria2.getVersion` and `aria2.addUri` over `POST /rpc` |
 | 10 | Metalink via JSON-RPC `aria2.addMetalink` and `metalink:` URI (SHA-256 match) |
+| 11 | Plugin hook env, permissions gate, log capture and `plugins test` |

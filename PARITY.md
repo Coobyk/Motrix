@@ -44,7 +44,7 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | aria2 checksum / hooks / cookies / conditional-get | `--checksum`, `--on-download-*`, cookies, `--conditional-get` | `aria2/src/engine.blood` | Port | integration groups 3 and 7 |
 | aria2 XML-RPC | `POST /rpc` | `aria2/src/xmlrpc.blood` | Port | integration group 9 |
 | aria2 Metalink | `aria2.addMetalink`, `metalink:` | `aria2/src/metalink.blood`, `motrix-core/src/metalink.blood` | Port (Metalink 4) | integration group 10 |
-| Integration suite | — | `tests/integration.sh` | Port | 10 groups passing in a Heaven sandbox |
+| Integration suite | — | `tests/integration.sh` | Port | 11 groups passing in a Heaven sandbox |
 | Event stream | `/rpc/events` WS | `/api/events` snapshot | Difference | returns current snapshot; UI polls 1 Hz |
 | Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 9 headless BloodUI tests (incl. detail panel, search, sort, plugins, tiles); screens in spec |
 | Engine restart | `engine-supervisor.ts` | `aria2.blood` `stop_engine`/`ensure_engine` | Port | `POST /api/engine/restart` |
@@ -52,7 +52,7 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | Session restore on start | `session-manager.ts` | `aria2.session` + `sync_tasks` (`restore_missing`) | Port | re-adds unfinished non-torrent tasks missing from aria2 |
 | App handler / startup / tray | Electron main | `motrix-core/src/desktop.blood`, `packaging/` | Port (no tray) | autostart file, `magnet:` handler desktop entry, URI extraction; tray needs OS API absent in Blood `ui` |
 | Browser web UI | `src/renderer` (React) | — | Gap (intentional) | native BloodUI app replaces it |
-| Plugin system + marketplace | `core/plugin/*` | `motrix-core/src/plugins.blood`, BloodUI Plugins view | Port (manifest hooks, not QuickJS) | install/enable/disable/remove; `onAdded`/`onCompleted`/`onError` shell hooks; 7 UI tests + CLI |
+| Plugin system + marketplace | `core/plugin/*` | `motrix-core/src/plugins.blood`, BloodUI Plugins view | Port (manifest hooks, not QuickJS) | install/enable/disable/remove; `onAdded`/`onCompleted`/`onError` shell hooks; env, permissions, timeout, logs; UI tests + CLI + integration group 11 |
 | Browser extension bridge / pairing | `core/bridge/*` | `motrix-core/src/{bridge,pairing}.blood`, `/api/bridge/*` | Port (HTTP polling bridge, not WS/native messaging) | pair token, sniffed-link recording, poll snapshot |
 | UPnP / NAT-PMP | `core/nat/*` | `motrix-core/src/nat.blood` | Port (status + external `upnpc`/`natpmpc`, packet codec) | protocol encode/decode unit tests; CLI `nat status` |
 | GeoIP peer database | `core/geoip/*` | `motrix-core/src/geoip.blood` | Port (MMDB reader, download, lookup) | `/api/geoip`, CLI `geoip`, unit tests |

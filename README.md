@@ -99,7 +99,10 @@ upstream does), and BitTorrent uses
   (`motrix legacy`, `POST /api/legacy/import`).
 - **Plugins** — declarative plugin manifests with `onAdded` / `onCompleted` /
   `onError` shell hooks, enable/disable/remove (`motrix plugins`, `/api/plugins`,
-  BloodUI Plugins view).
+  BloodUI Plugins view). Hooks run in a hardened environment: optional
+  `permissions` gate (must list `shell`), manifest `env` entries, a per-hook
+  `timeoutSec`, output captured to `logs/plugin-<id>.log`, plus
+  `motrix plugins logs <id>` and `motrix plugins test`.
 - **NAT mapping** — NAT-PMP packet codec + status via `natpmpc`/`upnpc`
   (`motrix nat`, `GET /api/nat`).
 - **Auto-update** — manifest check and checksum-verified download
