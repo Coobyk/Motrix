@@ -117,10 +117,14 @@ fn run_rpc(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: 
         let server_task: std.tasks.Task<u8, std.tasks.NoError> = fork {
             serve_http(state, opts.clone())
         }
+        let ws_task: std.tasks.Task<u8, std.tasks.NoError> = fork {
+            if opts.ws_listen_port > 0 { aria2.ws.serve(state, opts.ws_listen_port.to_u16()) } else { 0 }
+        }
         let _ = std.tasks.all_n<u64, str>(width, width, |i: u64| -> std.Result<u64, str> {
             aria2.engine.worker_loop(state, false)
             .Ok(0)
         })
+        let _ = std.tasks.Task.join_ok(move ws_task)
         code = std.tasks.Task.join_ok(move server_task)
     }
     code

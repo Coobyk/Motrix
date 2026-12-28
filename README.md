@@ -62,6 +62,9 @@ upstream does), and BitTorrent uses
   and on-download hooks.
 - **XML-RPC** — the Blood aria2 engine also serves aria2's XML-RPC protocol at
   `POST /rpc` (method calls, simple values, arrays, structs, faults).
+- **WebSocket RPC** — `--ws-listen-port=PORT` starts a minimal RFC 6455 JSON-RPC
+  endpoint (`ws://host:PORT/ws`) alongside the HTTP server (same dispatch, token
+  auth, ping/pong, close).
 - **Metalink** — `aria2.addMetalink` (base64 metalink over RPC) and `metalink:`
   source URIs parse Metalink 4 files and queue an aria2 task per file with its
   mirror URLs.

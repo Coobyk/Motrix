@@ -38,6 +38,7 @@ pub struct Options {
     pub rpc_listen_port: u64 = 6800,
     pub rpc_listen_all: bool = false,
     pub rpc_secret: str = "",
+    pub ws_listen_port: u64 = 0,
     pub quiet: bool = false,
     pub log: str = "",
 }
@@ -70,7 +71,7 @@ pub fn is_value_flag(name: str) -> bool {
         || name == "rpc-allow-origin-all" || name == "rpc-max-request-size"
         || name == "on-download-start" || name == "on-download-complete"
         || name == "on-download-error" || name == "load-cookies" || name == "save-cookies"
-        || name == "max-download-result"
+        || name == "max-download-result" || name == "ws-listen-port"
 }
 
 fn clamp_u64(value: u64, lo: u64, hi: u64) -> u64 {
@@ -225,6 +226,10 @@ pub fn apply(mut o: Options, name: str, value: str) -> bool {
     }
     if name == "rpc-secret" {
         o.rpc_secret = motrix_owned(v)
+        return true
+    }
+    if name == "ws-listen-port" {
+        o.ws_listen_port = clamp_u64(motrix_size(v) ?? o.ws_listen_port, 0, 65535)
         return true
     }
     if name == "quiet" {

@@ -1,0 +1,172 @@
+namespace aria2.ws
+
+fn close_quiet(move fd: std.os.Fd) needs { std.os.Libc } {
+    let _ = try { std.os.close(move fd)?; () } catch { _ => () }
+}
+
+fn send_all(fd: std.os.Fd, bytes: [u8]) needs { std.os.Libc } {
+    let _ = try { std.os.send_all(fd, bytes)?; true } catch { _ => false }
+}
+
+fn read_byte(fd: std.os.Fd) -> i32 needs { std.os.Libc } {
+    let b: [u8; 1] = [0u8; 1]
+    let n = try { std.os.recv(fd, mut b)? } catch { _ => return -1 }
+    if n == 0 { return -1 }
+    b[0].to_i32()
+}
+
+fn read_http_head(fd: std.os.Fd) -> str needs { std.os.Libc } {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < 65536 {
+        let c = read_byte(fd)
+        if c < 0 { break }
+        b.push_byte(c.to_u8())
+        if b.len() >= 4 {
+            let head = b.to_str() ?? ""
+            if head.ends_with("\r\n\r\n") { return head }
+        }
+        i += 1
+    }
+    b.to_str() ?? ""
+}
+
+fn ws_key(head: str) -> str {
+    let lower = std.text.lower(head.clone())
+    match aria2.util.find_index(lower, "sec-websocket-key:") {
+        .Some(i) => {
+            let start = i + 18
+            let rest = head[start..head.len()]
+            let end = aria2.util.find_index(rest.clone(), "\r\n") ?? rest.len()
+            aria2.util.owned(rest[0..end].trim())
+        }
+        .None => "".clone(),
+    }
+}
+
+fn send_frame(fd: std.os.Fd, opcode: u8, payload: [u8]) needs { std.os.Libc } {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(0x80u8 | opcode)
+    let n = payload.len()
+    if n < 126 {
+        b.push_byte(n.to_u8())
+    } else if n < 65536 {
+        b.push_byte(126u8)
+        b.push_byte((n >> 8).to_u8())
+        b.push_byte((n & 255u64).to_u8())
+    } else {
+        b.push_byte(127u8)
+        let i: u64 = 56
+        loop {
+            b.push_byte(((n >> i) & 255u64).to_u8())
+            if i == 0 { break }
+            i = i - 8
+        }
+    }
+    b.push_bytes(payload)
+    send_all(fd, b.view_of())
+}
+
+fn read_payload(fd: std.os.Fd, len: u64, mask: [u8; 4]) -> Option<Vec<u8>> needs { std.os.Libc } {
+    let out = Vec.with_capacity<u8>(len)
+    let i: u64 = 0
+    while i < len {
+        let c = read_byte(fd)
+        if c < 0 { return Option.None }
+        out.push((c.to_u8()) ^ mask[i % 4])
+        i += 1
+    }
+    Option.Some(out)
+}
+
+fn handle_conn(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, fd: std.os.Fd) needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
+    let raw = std.os.BorrowedFd.raw_fd(std.os.Fd.borrow(fd))
+    let _ = try { std.os.fcntl_nonblocking(raw, false)?; () } catch { _ => () }
+    let head = read_http_head(fd)
+    let key = ws_key(head)
+    if key.len() == 0 {
+        let bad = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        send_all(fd, std.bytes.of_str(bad))
+        return
+    }
+    let accept = http.websocket_accept_key(key)
+    let resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n"
+    send_all(fd, std.bytes.of_str(resp))
+    let running = true
+    while running {
+        let b0 = read_byte(fd)
+        if b0 < 0 { break }
+        let b1 = read_byte(fd)
+        if b1 < 0 { break }
+        let opcode = b0 & 0x0f
+        let masked = (b1 & 0x80) != 0
+        let plen: u64 = (b1 & 0x7f).to_u64()
+        let mut_len = plen
+        if plen == 126 {
+            let h1 = read_byte(fd)
+            let h2 = read_byte(fd)
+            if h1 < 0 || h2 < 0 { break }
+            mut_len = (h1.to_u64() << 8) | h2.to_u64()
+        } else if plen == 127 {
+            let v: u64 = 0
+            let k: u64 = 0
+            while k < 8 {
+                let c = read_byte(fd)
+                if c < 0 { return }
+                v = (v << 8) | c.to_u64()
+                k += 1
+            }
+            mut_len = v
+        }
+        let mask: [u8; 4] = [0u8; 4]
+        if masked {
+            let k: u64 = 0
+            while k < 4 {
+                let c = read_byte(fd)
+                if c < 0 { return }
+                mask[k] = c.to_u8()
+                k += 1
+            }
+        }
+        let payload = match read_payload(fd, mut_len, mask) {
+            .Some(p) => p,
+            .None => break,
+        }
+        if opcode == 8 {
+            send_frame(fd, 8u8, [])
+            break
+        } else if opcode == 9 {
+            send_frame(fd, 10u8, payload.view_of())
+        } else if opcode == 1 {
+            let text = match (try { Option.Some(std.text.from_utf8_slice(payload.view_of())?) } catch { _ => Option.None<str> }) {
+                .Some(t) => t,
+                .None => "".clone(),
+            }
+            let reply = aria2.rpc.dispatch(state, text)
+            let out = std.bytes.Bytes.new()
+            out.push_str(reply.body)
+            send_frame(fd, 1u8, out.view_of())
+            if reply.shutdown { break }
+        }
+    }
+}
+
+pub fn serve(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, port: u16) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Fs } {
+    let addr = std.sys.SocketAddr.localhost(port)
+    let listener = match (try { Option.Some(std.os.tcp_listen_with(addr, std.sys.ListenOptions {})?) } catch { _ => Option.None<std.os.Fd> }) {
+        .Some(fd) => fd,
+        .None => return 1,
+    }
+    defer close_quiet(move listener)
+    while !aria2.manager.shutdown_requested(state) {
+        let accepted = try { Option.Some(std.os.accept_nonblocking(listener)?) } catch { _ => Option.None<std.os.Fd> }
+        match accepted {
+            .Some(fd) => {
+                handle_conn(state, fd)
+                close_quiet(move fd)
+            }
+            .None => std.time.sleep(std.time.millis(25)),
+        }
+    }
+    0
+}

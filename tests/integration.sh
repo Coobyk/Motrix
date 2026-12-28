@@ -436,6 +436,46 @@ MPD
 [ "$(cat "$TMP/dash-out.bin")" = "INITD0D1" ] || { echo "dash output mismatch"; exit 1; }
 echo "  ok"
 
+echo "[14] aria2 WebSocket /ws RPC"
+WS_RPC_PORT="${WS_RPC_PORT:-18296}"
+WS_PORT="${WS_PORT:-18297}"
+"$DIST/aria2c" --enable-rpc --rpc-listen-port="$WS_RPC_PORT" --ws-listen-port="$WS_PORT" --rpc-secret=secret --quiet >"$TMP/ws-aria.log" 2>&1 &
+WS_PID=$!
+sleep 0.8
+python3 - "$WS_PORT" <<'WSPY'
+import base64, json, os, socket, struct, sys
+port = int(sys.argv[1])
+s = socket.create_connection(("127.0.0.1", port), timeout=5)
+key = base64.b64encode(os.urandom(16)).decode()
+req = ("GET /ws HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\n"
+       "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n") % (port, key)
+s.sendall(req.encode())
+head = b""
+while b"\r\n\r\n" not in head:
+    chunk = s.recv(4096)
+    if not chunk:
+        raise SystemExit("ws handshake failed")
+    head += chunk
+if b"101" not in head.split(b"\r\n")[0]:
+    raise SystemExit("ws handshake not 101: %r" % head[:80])
+payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "aria2.getVersion", "params": ["token:secret"]}).encode()
+mask = os.urandom(4)
+frame = bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+s.sendall(frame)
+hdr = s.recv(2)
+ln = hdr[1] & 0x7f
+if ln == 126:
+    ln = struct.unpack(">H", s.recv(2))[0]
+body = b""
+while len(body) < ln:
+    body += s.recv(4096)
+if b"1.37.0" not in body:
+    raise SystemExit("ws response unexpected: %r" % body[:80])
+print("  ws ok")
+WSPY
+kill "$WS_PID" 2>/dev/null || true
+echo "  ok"
+
 echo "[6] HTTP API"
 "$DIST/motrix" serve --port "$API_PORT" >"$TMP/serve.log" 2>&1 &
 API_PID=$!
