@@ -1,5 +1,7 @@
 namespace motrix.ui.view
 
+pub const RADIUS: f32 = 8.0
+
 pub struct Palette {
     pub bg: bloodui.Rgba,
     pub panel: bloodui.Rgba,
@@ -54,13 +56,13 @@ pub fn palette(dark: bool) -> Palette {
 
 fn rail_button(text: str, id: str, active: bool, p: Palette) -> bloodui.Div {
     let base = bloodui.div().id(bloodui.ElementId.new(id.clone())).w(.Px(44.0)).h(.Px(44.0))
-        .rounded(10.0).flex_row().items_center().justify_center().cursor_pointer()
+        .rounded(RADIUS).flex_row().items_center().justify_center().cursor_pointer()
     let base = if active { base.bg(p.pill) } else { base }
     base.child(t(text, 18.0, if active { p.text } else { p.muted }))
 }
 
 fn mini_btn(label: str, id: str, p: Palette) -> bloodui.Div {
-    bloodui.div().id(bloodui.ElementId.new(id.clone())).px(8.0).py(4.0).rounded(6.0).cursor_pointer()
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).px(8.0).py(4.0).rounded(RADIUS).cursor_pointer()
         .bg(p.pill).border_color(p.border).border_1().child(t(label, 11.0, p.text))
 }
 
@@ -72,7 +74,7 @@ fn card_action(label: str, id: str, p: Palette, strong: bool) -> bloodui.Div {
 
 fn group_item(state: motrix.ui.state.UiState, group: str, icon: str, label: str, p: Palette) -> bloodui.Div {
     let active = (state.view == .Downloads || state.view == .Dashboard) && state.group == group
-    bloodui.div().id(bloodui.ElementId.new("group:${group}".clone())).w_full().px(12.0).py(10.0).rounded(9.0).cursor_pointer()
+    bloodui.div().id(bloodui.ElementId.new("group:${group}".clone())).w_full().px(12.0).py(10.0).rounded(RADIUS).cursor_pointer()
         .flex_row().items_center().gap(10.0)
         .bg(if active { p.pill } else { p.panel2 })
         .border_color(if active { p.border } else { p.panel2 }).border_1()
@@ -99,7 +101,7 @@ fn group_title(state: motrix.ui.state.UiState) -> str {
 
 fn rail(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     bloodui.div().flex_col().items_center().w(.Px(72.0)).h_full().py(14.0).gap(6.0).bg(p.rail)
-        .child(bloodui.div().w(.Px(34.0)).h(.Px(34.0)).rounded(8.0).bg(if state.dark { p.pill } else { bloodui.rgb(0x202124) })
+        .child(bloodui.div().w(.Px(34.0)).h(.Px(34.0)).rounded(RADIUS).bg(if state.dark { p.pill } else { bloodui.rgb(0x202124) })
             .flex_row().items_center().justify_center().child(t("M", 20.0, bloodui.rgb(0xffffff))))
         .child(bloodui.div().h(.Px(14.0)))
         .child(rail_button("≡", "drawer-toggle", state.drawer_open, p))
@@ -150,7 +152,7 @@ fn task_card(task: motrix.core.db.Task, lang: str, p: Palette) -> bloodui.Div {
     } else {
         status_label(lang.clone(), task.status.clone())
     }
-    bloodui.div().flex_col().gap(8.0).p(12.0).rounded(10.0).bg(p.panel)
+    bloodui.div().flex_col().gap(8.0).p(12.0).rounded(RADIUS).bg(p.panel)
         .border_color(p.border).border_1()
         .child(bloodui.div().flex_row().items_center().gap(8.0)
             .child(t(task.name.clone(), 14.0, p.text).flex_1())
@@ -225,7 +227,7 @@ fn tm(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
 fn btn(label: str, id: str, p: Palette, primary: bool) -> bloodui.Div {
     let bg = if primary { p.accent } else { p.pill }
     let fg = if primary { bloodui.rgb(0xffffff) } else { p.text }
-    let base = bloodui.div().id(bloodui.ElementId.new(id.clone())).px(12.0).py(7.0).rounded(9.0)
+    let base = bloodui.div().id(bloodui.ElementId.new(id.clone())).px(12.0).py(7.0).rounded(RADIUS)
         .cursor_pointer().bg(bg)
         .child(t(label, 12.0, fg))
     if primary { base } else { base.border_color(p.border).border_1() }
@@ -255,7 +257,7 @@ fn empty_state(text: str, p: Palette) -> bloodui.Div {
 }
 
 fn nav_item(label: str, id: str, active: bool, p: Palette, badge: u64) -> bloodui.Div {
-    let base = bloodui.div().id(bloodui.ElementId.new(id.clone())).w_full().px(12.0).py(9.0).rounded(10.0)
+    let base = bloodui.div().id(bloodui.ElementId.new(id.clone())).w_full().px(12.0).py(9.0).rounded(RADIUS)
         .cursor_pointer().flex_row().items_center().gap(8.0)
     let base = if active { base.bg(p.panel) } else { base }
     let base = base.child(t(label, 14.0, if active { p.text } else { p.muted }))
@@ -274,7 +276,7 @@ fn trackers_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(btn("Add tracker".clone(), "tracker-open".clone(), p, false))
         .child(btn("Sync list".clone(), "act:trackers-update".clone(), p, true))
     let input = if state.tracker_editing {
-        bloodui.div().flex_row().gap(8.0).items_center().p(10.0).rounded(10.0).bg(p.panel)
+        bloodui.div().flex_row().gap(8.0).items_center().p(10.0).rounded(RADIUS).bg(p.panel)
             .child(t(if state.tracker_value.len() > 0 { "${state.tracker_value}▌".clone() } else { "udp://… or https://…".clone() }, 13.0, p.text).flex_1())
             .child(btn("Cancel".clone(), "tracker-cancel".clone(), p, false))
             .child(btn("Add".clone(), "tracker-submit".clone(), p, true))
@@ -285,7 +287,7 @@ fn trackers_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let shown = 0u64
     for url in state.trackers.clone() {
         if shown < 15 {
-            mut_list = mut_list.child(bloodui.div().flex_row().items_center().gap(8.0).p(8.0).rounded(8.0).bg(p.panel)
+            mut_list = mut_list.child(bloodui.div().flex_row().items_center().gap(8.0).p(8.0).rounded(RADIUS).bg(p.panel)
                 .child(t(url.clone(), 12.0, p.muted).flex_1())
                 .child(btn("Remove".clone(), "act:tracker-remove:${url}".clone(), p, false)))
         }
@@ -308,7 +310,7 @@ fn notifications_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div
     for n in state.notifications.clone() {
         let marker = if n.read { "".clone() } else { "● ".clone() }
         let color = if n.kind == "error" { p.err } else { p.ok }
-        mut_list = mut_list.child(bloodui.div().flex_col().gap(3.0).p(12.0).rounded(12.0).bg(p.panel)
+        mut_list = mut_list.child(bloodui.div().flex_col().gap(3.0).p(12.0).rounded(RADIUS).bg(p.panel)
             .child(bloodui.div().flex_row().gap(8.0).items_center()
                 .child(pill(n.kind.clone(), color, p.pill))
                 .child(t("${marker}${n.title}".clone(), 14.0, p.text).flex_1()))
@@ -340,7 +342,7 @@ fn settings_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     } else {
         "Click a value to edit it, then press Enter to save (Esc cancels).".clone()
     }
-    let panel = bloodui.div().flex_col().gap(4.0).p(18.0).rounded(16.0).bg(p.panel).flex_1()
+    let panel = bloodui.div().flex_col().gap(4.0).p(18.0).rounded(RADIUS).bg(p.panel).flex_1()
         .child(t("General", 15.0, p.text).py(4.0))
         .child(setting_row(state.clone(), "app.defaultSaveDir".clone(), "Default save folder".clone(), p))
         .child(setting_row(state.clone(), "app.theme".clone(), "Theme (system/light/dark)".clone(), p))
@@ -377,14 +379,14 @@ fn settings_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
 }
 
 fn add_dialog(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
-    let dialog = bloodui.div().flex_col().gap(10.0).w(.Px(520.0)).p(20.0).rounded(16.0).bg(p.panel)
+    let dialog = bloodui.div().flex_col().gap(10.0).w(.Px(520.0)).p(20.0).rounded(RADIUS).bg(p.panel)
         .border_color(p.border).border_1()
         .child(t("New Download", 16.0, p.text))
         .child(t("URL (HTTP/HTTPS/FTP/magnet)", 12.0, p.muted))
-        .child(bloodui.div().px(10.0).py(8.0).rounded(9.0).bg(p.pill).border_color(p.border).border_1()
+        .child(bloodui.div().px(10.0).py(8.0).rounded(RADIUS).bg(p.pill).border_color(p.border).border_1()
             .child(t(if state.add_url.len() > 0 { "${state.add_url}▌".clone() } else { "https://…".clone() }, 13.0, p.text)))
         .child(t("Save folder", 12.0, p.muted))
-        .child(bloodui.div().px(10.0).py(8.0).rounded(9.0).bg(p.pill).border_color(p.border).border_1()
+        .child(bloodui.div().px(10.0).py(8.0).rounded(RADIUS).bg(p.pill).border_color(p.border).border_1()
             .child(t(state.add_dir.clone(), 13.0, p.muted)))
         .child(btn(if state.add_paused { "Add paused: on".clone() } else { "Add paused: off".clone() }, "add-paused".clone(), p, false))
         .child(bloodui.div().flex_row().gap(8.0).justify_end()
@@ -404,7 +406,7 @@ fn detail_panel(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
             break
         }
     }
-    let body = bloodui.div().flex_col().gap(10.0).w(.Px(620.0)).max_w(.Percent(0.92)).p(20.0).rounded(16.0).bg(p.panel)
+    let body = bloodui.div().flex_col().gap(10.0).w(.Px(620.0)).max_w(.Percent(0.92)).p(20.0).rounded(RADIUS).bg(p.panel)
         .border_color(p.border).border_1()
     match found {
         .Some(task) => {
