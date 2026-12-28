@@ -48,7 +48,7 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | aria2 daemon / lowest-speed-limit / max-download-result | `--daemon`, `--lowest-speed-limit`, `--max-download-result` | `aria2/src/{cli,engine,manager}.blood` | Port | integration group 12 |
 | Integration suite | — | `tests/integration.sh` | Port | 14 groups passing in a Heaven sandbox |
 | Event stream | `/rpc/events` WS | `/api/events` snapshot | Difference | returns current snapshot; UI polls 1 Hz |
-| Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 9 headless BloodUI tests (incl. detail panel, search, sort, plugins, tiles); screens in spec |
+| Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 9 headless BloodUI tests; in-window menu bar; detail panel, search, sort, plugins, tiles |
 | Engine restart | `engine-supervisor.ts` | `aria2.blood` `stop_engine`/`ensure_engine` | Port | `POST /api/engine/restart` |
 | Web auth token | `operator-auth.ts` | `server.blood` + `serve_run` | Port (simple bearer) | 401/200 E2E |
 | Session restore on start | `session-manager.ts` | `aria2.session` + `sync_tasks` (`restore_missing`) | Port | re-adds unfinished non-torrent tasks missing from aria2 |

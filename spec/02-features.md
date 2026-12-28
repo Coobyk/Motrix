@@ -99,8 +99,8 @@ Recently closed gaps (implemented in the Blood port, see `PARITY.md`):
   via curl, `sftp://` via OpenSSH sftp), XML-RPC at
   `POST /rpc`, Metalink (`aria2.addMetalink`/`metalink:`), `--daemon`, and the
   expanded JSON-RPC method set.
-- BloodUI: downloads search and sort, task detail panel (files, URI count,
-  info hash, open folder), BT file listing, localised labels.
+- BloodUI: in-window menu bar, downloads search and sort, task detail panel
+  (files, URI count, info hash, open folder), BT file listing, localised labels.
 
 Still out of scope:
 

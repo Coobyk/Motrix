@@ -472,6 +472,20 @@ fn add_dialog(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(dialog)
 }
 
+fn menu_bar(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    bloodui.div().flex_row().items_center().gap(4.0)
+        .child(btn(tr(state.clone(), "btn.add".clone()), "open-add".clone(), p, false))
+        .child(btn(tr(state.clone(), "nav.dashboard".clone()), "nav:dashboard".clone(), p, state.view == .Dashboard))
+        .child(btn(tr(state.clone(), "nav.downloads".clone()), "nav:downloads".clone(), p, state.view == .Downloads))
+        .child(btn(tr(state.clone(), "nav.trackers".clone()), "nav:trackers".clone(), p, state.view == .Trackers))
+        .child(btn(tr(state.clone(), "nav.plugins".clone()), "nav:plugins".clone(), p, state.view == .Plugins))
+        .child(btn(tr(state.clone(), "nav.settings".clone()), "nav:settings".clone(), p, state.view == .Settings))
+        .child(bloodui.div().flex_1())
+        .child(btn(tr(state.clone(), "btn.pauseAll".clone()), "act:pause-all".clone(), p, false))
+        .child(btn(tr(state.clone(), "btn.resumeAll".clone()), "act:resume-all".clone(), p, false))
+        .child(btn(tr(state.clone(), "btn.clearCompleted".clone()), "act:clear".clone(), p, false))
+}
+
 fn header(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
     let title = match state.view {
         .Dashboard => tr(state.clone(), "nav.dashboard".clone()),
@@ -550,7 +564,8 @@ pub fn view(state: motrix.ui.state.UiState) -> bloodui.Div {
     }
     let root = bloodui.div().relative().flex_row().size_full().bg(p.bg).text_color(p.text)
         .child(sidebar(state.clone(), p))
-        .child(bloodui.div().flex_col().flex_1().h_full().p(22.0).gap(14.0)
+        .child(bloodui.div().flex_col().flex_1().h_full().p(22.0).gap(12.0)
+            .child(menu_bar(state.clone(), p))
             .child(header(state.clone(), p))
             .child(content))
     if state.add_open {

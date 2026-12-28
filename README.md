@@ -140,7 +140,9 @@ full table):
 - **Browser web UI** — intentionally not ported; the native BloodUI desktop
   app is the UI.
 - **OS tray icon / native menus** — Blood's `ui` package has no tray or menu
-  API (autostart, handler registration and URI parsing are implemented).
+  API. The BloodUI window ships an in-window menu bar (New Download, view
+  switches, Pause all/Resume all/Clear) instead; autostart, handler
+  registration and URI parsing are implemented.
 - **QuickJS plugin sandbox / marketplace** — plugins are declarative manifests
   with shell hooks rather than embedded JS.
 - **Native messaging / WebSocket extension protocol** — the bridge is an HTTP
