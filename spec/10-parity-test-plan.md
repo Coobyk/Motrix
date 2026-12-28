@@ -120,3 +120,4 @@ this rewrite.
 | 7 | aria2 cookies (`--load-cookies`) and conditional-get marker |
 | 8 | FTP download through the Blood aria2 engine (local Python FTP server, SHA-256 match) |
 | 9 | XML-RPC `aria2.getVersion` and `aria2.addUri` over `POST /rpc` |
+| 10 | Metalink via JSON-RPC `aria2.addMetalink` and `metalink:` URI (SHA-256 match) |

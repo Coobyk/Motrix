@@ -325,6 +325,36 @@ xml2=$(curl -s -X POST "http://127.0.0.1:$RPC_PORT/rpc" -H 'content-type: text/x
 echo "$xml2" | grep -q '<string>' || { echo "xmlrpc addUri failed: $xml2"; exit 1; }
 echo "  ok"
 
+echo "[10] aria2 Metalink (RPC + metalink: URI)"
+ML_XML='<?xml version="1.0" encoding="utf-8"?><metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="mlfile.bin"><size>1048576</size><url priority="1">http://127.0.0.1:18290/data.bin</url></file></metalink>'
+ML_B64=$(printf '%s' "$ML_XML" | base64 -w0)
+gids=$(rpc "aria2.addMetalink" "\"$ML_B64\", {\"dir\":\"$TMP/metalink\"}")
+gidm=$(echo "$gids" | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"][0])')
+for _ in $(seq 1 80); do
+  stm=$(rpc "aria2.tellStatus" "\"$gidm\"" | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"]["status"])')
+  [ "$stm" = "complete" ] && break
+  sleep 0.3
+done
+[ "$stm" = "complete" ] || { echo "metalink download failed: $stm"; exit 1; }
+[ -f "$TMP/metalink/mlfile.bin" ] || { echo "metalink output missing"; exit 1; }
+sha_ml=$(sha256sum "$TMP/metalink/mlfile.bin" | awk '{print $1}')
+[ "$sha_src" = "$sha_ml" ] || { echo "metalink checksum mismatch"; exit 1; }
+cp "$TMP/www/data.bin" "$TMP/www/m2.bin"
+cat > "$TMP/www/ml.xml" <<'MLX'
+<?xml version="1.0" encoding="utf-8"?>
+<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+  <file name="m2.bin">
+    <size>1048576</size>
+    <url priority="1">http://127.0.0.1:18290/m2.bin</url>
+  </file>
+</metalink>
+MLX
+"$DIST/motrix" add "metalink:http://127.0.0.1:18290/ml.xml" --dir "$TMP/metalink-dl" >/dev/null
+stm2=$(wait_task_status "m2.bin")
+[ "$stm2" = "completed" ] || { echo "motrix metalink: URI failed: $stm2"; exit 1; }
+[ -f "$TMP/metalink-dl/m2.bin" ] || { echo "motrix metalink output missing"; exit 1; }
+echo "  ok"
+
 echo "[6] HTTP API"
 "$DIST/motrix" serve --port "$API_PORT" >"$TMP/serve.log" 2>&1 &
 API_PID=$!

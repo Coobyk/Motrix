@@ -158,6 +158,10 @@ pub fn create_task(s: motrix.core.settings.Settings, req: CreateRequest) -> Crea
     if torrent || is_magnet {
         return create_bt_task(s, req, torrent)
     }
+    let is_metalink = uris.len() > 0 && std.text.lower(uris.get_view(0) ?? "").starts_with("metalink:")
+    if is_metalink {
+        return create_metalink_task(s, req, uris)
+    }
     let e = motrix.core.aria2.engine_for(s)
     if !motrix.core.aria2.ensure_engine(s) {
         return CreateOutcome.Engine { message: "aria2 engine is not available".clone() }
@@ -521,6 +525,37 @@ fn spawn_bt_worker(task_id: str, dir: str, source: str) needs { std.sys.Process,
     std.sys.arg(mut sh, "-c".clone())
     std.sys.arg(mut sh, script)
     let _ = try { let _ = std.sys.Process.run(sh)?; () } catch { _ => () }
+}
+
+
+fn create_metalink_task(s: motrix.core.settings.Settings, req: CreateRequest, uris: Vec<str>) -> CreateOutcome needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, sql.Db } {
+    let raw = uris.get_view(0) ?? ""
+    let url = motrix.core.util.owned(raw[9..raw.len()])
+    let request = http.ClientRequest.get(url.clone()).with_timeout(http.ClientTimeout { total_ms: 30_000, ..http.ClientTimeout.default() })
+    let resp = try { http.Client.execute(request)? } catch { _ => return CreateOutcome.Invalid { message: "metalink could not be fetched".clone() } }
+    let text = try { resp.text()? } catch { _ => return CreateOutcome.Invalid { message: "metalink could not be read".clone() } }
+    let files = motrix.core.metalink.parse(text)
+    if files.len() == 0 { return CreateOutcome.Invalid { message: "metalink has no downloadable files".clone() } }
+    let first: Option<CreateOutcome> = .None
+    for f in files {
+        let sub = CreateRequest {
+            uris: f.urls.clone(),
+            dir: req.dir.clone(),
+            paused: req.paused,
+            referer: req.referer.clone(),
+            user_agent: req.user_agent.clone(),
+            headers: req.headers.clone(),
+            download_limit: req.download_limit,
+            upload_limit: req.upload_limit,
+            torrent_b64: "".clone(),
+        }
+        let outcome = create_task(s.clone(), sub)
+        if first is .None { first = .Some(outcome) }
+    }
+    match first {
+        .Some(o) => o,
+        .None => CreateOutcome.Invalid { message: "metalink has no downloadable files".clone() },
+    }
 }
 
 fn create_bt_task(s: motrix.core.settings.Settings, req: CreateRequest, torrent: bool) -> CreateOutcome needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock, sql.Db } {

@@ -229,7 +229,26 @@ pub fn dispatch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, b
         return RpcReply { body: err_reply(id_text, -32000, "BitTorrent is not supported by the Blood aria2 engine; use Motrix's btorrent worker"), shutdown: false }
     }
     if method == "aria2.addMetalink" {
-        return RpcReply { body: err_reply(id_text, -32000, "Metalink is not supported by the Blood aria2 engine"), shutdown: false }
+        let b64 = match param_at(params.clone(), base).as_str() { .Some(s) => s, .None => "" }
+        if b64.len() == 0 { return RpcReply { body: err_reply(id_text, -32602, "No metalink to add."), shutdown: false } }
+        let decoded = try { std.enc.base64_decode_vec(std.bytes.of_str(b64.trim()), std.enc.Base64.Standard)? } catch { _ => Vec.new<u8>() }
+        let xml = try { std.text.from_utf8_slice(decoded.view_of())? } catch { _ => "" }
+        let files = aria2.metalink.parse(xml)
+        if files.len() == 0 { return RpcReply { body: err_reply(id_text, -32000, "No downloadable files in metalink"), shutdown: false } }
+        let patch = parse_options(param_at(params, base + 1))
+        let gids = "["
+        let first = true
+        for f in files {
+            let fp = aria2.options.Options { out: f.name.clone(), ..patch.options.clone() }
+            let gid = aria2.manager.add_uri(state, f.urls.clone(), fp, patch.paused)
+            if gid.len() > 0 {
+                if !first { gids.push(", ") }
+                first = false
+                gids.push(aria2.util.json_str(gid))
+            }
+        }
+        gids.push("]")
+        return RpcReply { body: ok_reply(id_text, gids), shutdown: false }
     }
     if method == "aria2.getUris" {
         let gid = gid_param(params, base)

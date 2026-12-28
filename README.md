@@ -58,6 +58,9 @@ upstream does), and BitTorrent uses
   Blood aria2 engine (no FTPS/SFTP).
 - **XML-RPC** — the Blood aria2 engine also serves aria2's XML-RPC protocol at
   `POST /rpc` (method calls, simple values, arrays, structs, faults).
+- **Metalink** — `aria2.addMetalink` (base64 metalink over RPC) and `metalink:`
+  source URIs parse Metalink 4 files and queue an aria2 task per file with its
+  mirror URLs.
 - **Checksum verification and download hooks** — the Blood aria2 engine verifies
   `--checksum=sha-256=…`/`sha-1=…` and runs `--on-download-start`,
   `--on-download-complete` and `--on-download-error` shells with aria2's
