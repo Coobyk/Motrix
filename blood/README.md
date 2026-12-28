@@ -42,7 +42,6 @@ Requirements: Blood 0.0.24 (pinned in `workspace.blood`), Clang 16+ / lld, and
   - `legacy.blood` — aria2 `download.session` legacy profile import
   - `nat.blood` — NAT-PMP codec, gateway detection, `natpmpc`/`upnpc` status
   - `pairing.blood`, `bridge.blood` — device-code pairing + extension bridge store
-  - `plugins.blood` — plugin manifests and shell hooks
   - `update.blood`, `fetch.blood` — update check/download with redirects
   - `i18n.blood` — 20-language UI strings
   - `desktop.blood` — XDG autostart, magnet handler, URI parsing
@@ -53,7 +52,7 @@ Requirements: Blood 0.0.24 (pinned in `workspace.blood`), Clang 16+ / lld, and
   - `src/main.blood` — window loop, data refresh, pending command runner
   - `src/state.blood` — UI state, click/key handling, scroll
   - `src/view.blood` — Dashboard (configurable tiles, i18n), Downloads, Trackers,
-    Notifications, Plugins, Settings
+    Notifications, Settings
   - `ui_tests.blood` — headless BloodUI render/interaction tests
 - `packages/motrix-cli/src/main.blood` — the `motrix` binary
 - `packages/motrix-cli/src/bt_worker.blood` — `motrix-bt`, the btorrent worker
@@ -128,7 +127,7 @@ See `../spec/05-interfaces.md` for payloads and error codes.
 
 ## Known gaps
 
-See `../PARITY.md`: plugin sandbox, extension bridge, NAT, GeoIP, media
+See `../PARITY.md`: plugin system, extension bridge, NAT, GeoIP, media
 pipeline, legacy migration, torrent creator, auto-update, OS packaging, native
 desktop window, remote pairing, dashboard layout customisation, full
 localisation, upstream's aria2 fork.

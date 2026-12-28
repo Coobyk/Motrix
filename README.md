@@ -108,30 +108,6 @@ upstream does), and BitTorrent uses
   segments into one output file. Encrypted HLS is refused.
 - **Legacy import** — imports a v1 Motrix aria2 `download.session` profile
   (`motrix legacy`, `POST /api/legacy/import`).
-- **Plugins** — declarative plugin manifests with `onAdded` / `onCompleted` /
-  `onError` shell hooks, enable/disable/remove (`motrix plugins`, `/api/plugins`,
-  BloodUI Plugins view). Hooks run in a hardened environment: optional
-  `permissions` gate (must list `shell`), manifest `env` entries, a per-hook
-  `timeoutSec`, output captured to `logs/plugin-<id>.log`, plus
-  `motrix plugins logs <id>` and `motrix plugins test`. With `sandbox: true`
-  (default) hooks run under `env -i` in a per-plugin work dir with a minimal
-  PATH/HOME/TMPDIR, `ulimit -f`/`-t` caps and `umask 077`.
-- **NAT mapping** — NAT-PMP packet codec + status via `natpmpc`/`upnpc`
-  (`motrix nat`, `GET /api/nat`).
-- **Auto-update** — manifest check and checksum-verified download
-  (`motrix update`, `GET /api/update`).
-- **Operator pairing & bridge** — device-code pairing and an HTTP polling
-  bridge for browser extensions (`/api/pair/*`, `/api/bridge/*`).
-- **Dashboard layout & i18n** — `app.dashboardTiles` layout and 20 UI
-  languages (`motrix i18n`, BloodUI `tr()`).
-- **OS integration & packaging** — XDG autostart, `magnet:`/`motrix:` handler
-  registration, `packaging/build-packages.sh` (tar.gz + .deb),
-  `packaging/linux/build-appimage.sh` (AppImage), `packaging/macos/build-macos-app.sh`
-  (Motrix.app + zip with URL schemes) and `packaging/windows/{build-windows.ps1,motrix.iss}`
-  (Inno Setup installer with magnet/motrix URL handlers).
-- **Session restore** — unfinished tasks missing from aria2 are re-added on
-  sync.
-
 ## What is not implemented (gaps)
 
 These upstream features are **not** ported (see [PARITY.md](PARITY.md) for the
@@ -143,8 +119,8 @@ full table):
   API. The BloodUI window ships an in-window menu bar (New Download, view
   switches, Pause all/Resume all/Clear) instead; autostart, handler
   registration and URI parsing are implemented.
-- **QuickJS plugin sandbox / marketplace** — plugins are declarative manifests
-  with shell hooks rather than embedded JS.
+- **Plugin system** — not ported yet (upstream's QuickJS plugin sandbox and
+  marketplace are deferred).
 - **Native messaging / WebSocket extension protocol** — the bridge is an HTTP
   polling API; upstream media sniffing in the browser is not included.
 - **HLS/DASH segment muxing** — media resolution hands the direct URL to
@@ -216,7 +192,6 @@ motrix geoip status | update | lookup <ip>
 motrix nat status
 motrix update check | download [--output FILE]
 motrix pair code [--client NAME] | list | approve <code> | token <code> | show-token
-motrix plugins list | install <plugin.json> | remove <id> | enable <id> | disable <id>
 motrix i18n list | get <lang> <key> | json <lang>
 motrix desktop status | autostart on|off | register-handler | uris ...
 motrix status | version
@@ -237,7 +212,7 @@ Additional endpoints: `/api/torrents/create`, `/api/legacy`,
 `/api/legacy/import`, `/api/media`, `/api/media/resolve`, `/api/geoip`
 (`?ip=`), `/api/geoip/update`, `/api/nat`, `/api/update`,
 `/api/update/download`, `/api/pair/{start,approve,exchange,pending}`,
-`/api/plugins`, `/api/i18n/{lang}`, `/api/desktop`, `/api/desktop/autostart`,
+`/api/i18n/{lang}`, `/api/desktop`, `/api/desktop/autostart`,
 and the extension bridge at `/api/bridge/{pair,sniff,detected,poll}`.
 
 Errors are `{"error":{"code":"...","message":"..."}}` with the codes and

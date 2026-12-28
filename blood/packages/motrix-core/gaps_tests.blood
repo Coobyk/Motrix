@@ -52,14 +52,13 @@ test "natpmp packet encoding and decoding" {
 
 test "new settings sections patch and read" {
     let s = motrix.core.settings.Settings {}
-    let r = motrix.core.settings.apply_patch(mut s, "{\"geoip\":{\"enabled\":false,\"source\":\"p3terx\"},\"nat\":{\"provider\":\"upnp\"},\"media\":{\"ytdlpPath\":\"/usr/bin/yt-dlp\"},\"update\":{\"manifestUrl\":\"https://example.com/u.json\"},\"plugins\":{\"allowShell\":true}}")
+    let r = motrix.core.settings.apply_patch(mut s, "{\"geoip\":{\"enabled\":false,\"source\":\"p3terx\"},\"nat\":{\"provider\":\"upnp\"},\"media\":{\"ytdlpPath\":\"/usr/bin/yt-dlp\"},\"update\":{\"manifestUrl\":\"https://example.com/u.json\"}}")
     assert r.ok
     assert !s.geoip.enabled
     assert s.geoip.source == "p3terx"
     assert s.nat.provider == "upnp"
     assert s.media.ytdlpPath == "/usr/bin/yt-dlp"
     assert s.update.manifestUrl == "https://example.com/u.json"
-    assert s.plugins.allowShell
     let k = motrix.core.settings.set_key(mut s, "app.dashboardTiles".clone(), "engine,active".clone())
     assert k is .Ok
     assert s.app.dashboardTiles == "engine,active"

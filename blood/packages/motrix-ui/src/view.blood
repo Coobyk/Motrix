@@ -128,7 +128,6 @@ fn sidebar(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(nav_item(tr(state.clone(), "nav.downloads".clone()), "nav:downloads".clone(), state.view == .Downloads, p, 0))
         .child(nav_item(tr(state.clone(), "nav.trackers".clone()), "nav:trackers".clone(), state.view == .Trackers, p, 0))
         .child(nav_item(tr(state.clone(), "nav.notifications".clone()), "nav:notifications".clone(), state.view == .Notifications, p, state.unread))
-        .child(nav_item(tr(state.clone(), "nav.plugins".clone()), "nav:plugins".clone(), state.view == .Plugins, p, 0))
         .child(nav_item(tr(state.clone(), "nav.settings".clone()), "nav:settings".clone(), state.view == .Settings, p, 0))
         .child(bloodui.div().flex_1())
         .child(t(engine_label, 12.0, engine_color).px(10.0))
@@ -375,28 +374,6 @@ fn notifications_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div
     bloodui.div().flex_col().gap(12.0).flex_1().child(head).child(body)
 }
 
-fn plugins_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
-    let head = bloodui.div().flex_row().items_center().gap(8.0)
-        .child(t("${state.plugins.len()} plugins".clone(), 13.0, p.muted))
-        .child(bloodui.div().flex_1())
-        .child(t("Install a plugin with: motrix plugins install <plugin.json>".clone(), 11.0, p.muted))
-    let mut_list = bloodui.div().flex_col().gap(8.0)
-    for m in state.plugins.clone() {
-        let status = if m.enabled { "Enabled".clone() } else { "Disabled".clone() }
-        let toggle_label = if m.enabled { "Disable".clone() } else { "Enable".clone() }
-        let toggle_id = if m.enabled { "act:plugin-disable:${m.id}" } else { "act:plugin-enable:${m.id}" }
-        mut_list = mut_list.child(bloodui.div().flex_row().items_center().gap(8.0).p(10.0).rounded(10.0).bg(p.panel)
-            .child(bloodui.div().flex_col().flex_1().gap(2.0)
-                .child(t("${m.name} ${m.version}".clone(), 14.0, p.text))
-                .child(t(m.description.clone(), 12.0, p.muted)))
-            .child(pill(status, if m.enabled { p.ok } else { p.muted }, p.pill))
-            .child(btn(toggle_label, toggle_id, p, false))
-            .child(btn("Remove".clone(), "act:plugin-remove:${m.id}".clone(), p, false)))
-    }
-    let body = if state.plugins.len() == 0 { empty_state("No plugins installed".clone(), p) } else { mut_list }
-    bloodui.div().flex_col().gap(12.0).flex_1().child(head).child(body)
-}
-
 fn setting_row(state: motrix.ui.state.UiState, key: str, label: str, p: Palette) -> bloodui.Div {
     let value = match state.settings.clone() {
         .Some(s) => motrix.core.settings.get_key(s, key.clone()) ?? "".clone(),
@@ -446,7 +423,6 @@ fn settings_view(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(setting_row(state.clone(), "media.ytdlpPath".clone(), "yt-dlp path".clone(), p))
         .child(setting_row(state.clone(), "nat.enabled".clone(), "NAT mapping enabled".clone(), p))
         .child(setting_row(state.clone(), "update.manifestUrl".clone(), "Update manifest URL".clone(), p))
-        .child(setting_row(state.clone(), "plugins.allowShell".clone(), "Allow plugin shell commands".clone(), p))
     bloodui.div().flex_col().gap(10.0).flex_1()
         .child(t(hint, 12.0, p.muted))
         .child(panel)
@@ -478,7 +454,6 @@ fn menu_bar(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(btn(tr(state.clone(), "nav.dashboard".clone()), "nav:dashboard".clone(), p, state.view == .Dashboard))
         .child(btn(tr(state.clone(), "nav.downloads".clone()), "nav:downloads".clone(), p, state.view == .Downloads))
         .child(btn(tr(state.clone(), "nav.trackers".clone()), "nav:trackers".clone(), p, state.view == .Trackers))
-        .child(btn(tr(state.clone(), "nav.plugins".clone()), "nav:plugins".clone(), p, state.view == .Plugins))
         .child(btn(tr(state.clone(), "nav.settings".clone()), "nav:settings".clone(), p, state.view == .Settings))
         .child(bloodui.div().flex_1())
         .child(btn(tr(state.clone(), "btn.pauseAll".clone()), "act:pause-all".clone(), p, false))
@@ -492,7 +467,6 @@ fn header(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .Downloads => tr(state.clone(), "nav.downloads".clone()),
         .Trackers => tr(state.clone(), "nav.trackers".clone()),
         .Notifications => tr(state.clone(), "nav.notifications".clone()),
-        .Plugins => tr(state.clone(), "nav.plugins".clone()),
         .Settings => tr(state.clone(), "nav.settings".clone()),
     }
     let msg = if state.message.len() > 0 {
@@ -559,7 +533,6 @@ pub fn view(state: motrix.ui.state.UiState) -> bloodui.Div {
         .Downloads => downloads_view(state.clone(), p),
         .Trackers => trackers_view(state.clone(), p),
         .Notifications => notifications_view(state.clone(), p),
-        .Plugins => plugins_view(state.clone(), p),
         .Settings => settings_view(state.clone(), p),
     }
     let root = bloodui.div().relative().flex_row().size_full().bg(p.bg).text_color(p.text)

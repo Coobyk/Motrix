@@ -40,8 +40,6 @@ pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process
         b.add(.Post, "/api/pair/approve", 35)?
         b.add(.Post, "/api/pair/exchange", 36)?
         b.add(.Get, "/api/pair/pending", 37)?
-        b.add(.Get, "/api/plugins", 38)?
-        b.add(.Post, "/api/plugins", 39)?
         b.add(.Get, "/api/i18n/{lang}", 40)?
         b.add(.Get, "/api/desktop", 41)?
         b.add(.Post, "/api/desktop/autostart", 42)?
@@ -260,24 +258,6 @@ pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process
                 }
             }
             37 => json_response(200, std.json.encode(motrix.core.pairing.pending())),
-            38 => json_response(200, std.json.encode(motrix.core.plugins.list())),
-            39 => {
-                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
-                let action = motrix.core.util.val_str(doc.clone(), "action") ?? ""
-                let id = motrix.core.util.val_str(doc.clone(), "id") ?? ""
-                let res = if action == "install" {
-                    motrix.core.plugins.install(motrix.core.util.val_str(doc, "path") ?? "")
-                } else if action == "remove" {
-                    motrix.core.plugins.remove(id)
-                } else if action == "enable" {
-                    motrix.core.plugins.set_enabled(id, true)
-                } else if action == "disable" {
-                    motrix.core.plugins.set_enabled(id, false)
-                } else {
-                    motrix.core.plugins.MutateResult { ok: false, message: "unknown action".clone(), id: "".clone() }
-                }
-                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(400, "PLUGIN_ERROR", res.message) }
-            }
             40 => {
                 let lang = id_param
                 json_response(200, motrix.core.i18n.all_translations(lang))

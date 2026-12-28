@@ -14,7 +14,6 @@ fn refresh_data(mut app: bloodui.App) needs { std.sys.Fs, std.sys.Env, std.sys.C
     let trackers = motrix.core.trackers.current(s.clone())
     let notes = try { motrix.core.db.list_notifications(50)? } catch { _ => Vec.new<motrix.core.db.Notification>() }
     let unread = try { motrix.core.db.unread_count()? } catch { _ => 0u64 }
-    let plugins = motrix.core.plugins.list()
     let lang = motrix.core.i18n.normalize(s.app.language.clone())
     let prev = try { app.get_global<motrix.ui.state.UiState>()? } catch { _ => motrix.ui.state.UiState {} }
     let detail_files = if prev.detail_id.len() > 0 { motrix.core.tasks.files_of(s.clone(), prev.detail_id.clone()) } else { Vec.new<motrix.core.tasks.FileInfo>() }
@@ -27,7 +26,6 @@ fn refresh_data(mut app: bloodui.App) needs { std.sys.Fs, std.sys.Env, std.sys.C
         state.trackers = trackers.clone()
         state.notifications = notes.clone()
         state.unread = unread
-        state.plugins = plugins.clone()
         state.lang = lang.clone()
         state.detail_files = detail_files.clone()
     } } ?? ()
@@ -156,24 +154,6 @@ fn process_pending(mut app: bloodui.App, s: motrix.core.settings.Settings) needs
                 }
                 return
             }
-            if cmd.starts_with("act:plugin-enable:") {
-                let id = cmd[19..cmd.len()]
-                let r = motrix.core.plugins.set_enabled(id.clone(), true)
-                set_message(mut app, r.message)
-                return
-            }
-            if cmd.starts_with("act:plugin-disable:") {
-                let id = cmd[20..cmd.len()]
-                let r = motrix.core.plugins.set_enabled(id.clone(), false)
-                set_message(mut app, r.message)
-                return
-            }
-            if cmd.starts_with("act:plugin-remove:") {
-                let id = cmd[19..cmd.len()]
-                let r = motrix.core.plugins.remove(id.clone())
-                set_message(mut app, r.message)
-                return
-            }
             if cmd.starts_with("act:tracker-remove:") {
                 let url = cmd[19..cmd.len()]
                 let mut_s = motrix.core.settings.load()
@@ -228,8 +208,7 @@ fn register_handlers(mut window: bloodui.Window, state: motrix.ui.state.UiState)
         "edit:engine.btMaxPeers", "edit:engine.seedRatio", "edit:engine.seedTime",
         "edit:engine.proxy", "edit:app.dashboardTiles", "edit:geoip.enabled", "edit:geoip.source",
         "edit:geoip.customUrl", "edit:media.enabled", "edit:media.ytdlpPath", "edit:media.ffmpegPath",
-        "edit:nat.enabled", "edit:nat.provider", "edit:update.enabled", "edit:update.manifestUrl",
-        "edit:plugins.enabled", "edit:plugins.allowShell"] {
+        "edit:nat.enabled", "edit:nat.provider", "edit:update.enabled", "edit:update.manifestUrl"] {
         ids.push(id.clone())
     }
     for task in state.tasks {
@@ -242,11 +221,6 @@ fn register_handlers(mut window: bloodui.Window, state: motrix.ui.state.UiState)
     }
     for url in state.trackers {
         ids.push("act:tracker-remove:${url}")
-    }
-    for m in state.plugins {
-        ids.push("act:plugin-enable:${m.id}")
-        ids.push("act:plugin-disable:${m.id}")
-        ids.push("act:plugin-remove:${m.id}")
     }
     for id in ids {
         window.on_mouse(bloodui.ElementId.new(id.clone()), motrix.ui.state.on_mouse)

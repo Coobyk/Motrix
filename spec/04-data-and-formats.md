@@ -238,8 +238,7 @@ API errors use HTTP status + JSON `{"error": {"code": "...", "message": "..."}}`
   "geoip": { "enabled": true, "source": "loyalsoldier", "customUrl": "", "databasePath": "", "autoUpdate": false },
   "nat": { "enabled": false, "provider": "natpmp", "gateway": "" },
   "media": { "enabled": true, "ytdlpPath": "yt-dlp", "ffmpegPath": "ffmpeg", "preferredFormat": "best" },
-  "update": { "enabled": false, "channel": "stable", "manifestUrl": "" },
-  "plugins": { "enabled": true, "allowShell": false }
+  "update": { "enabled": false, "channel": "stable", "manifestUrl": "" }
 }
 ```
 
@@ -247,9 +246,3 @@ API errors use HTTP status + JSON `{"error": {"code": "...", "message": "..."}}`
 `ko`, `de`, `fr`, `es`, `pt-BR`, `ru`, `it`, `nl`, `pl`, `tr`, `uk`, `vi`,
 `id`, `th`, `ar`, `fa`) or `system`.
 
-Plugin manifests live in `$MOTRIX_HOME/plugins/<id>.json`:
-
-```json
-{ "id": "my-hook", "name": "My Hook", "version": "1.0.0", "description": "",
-  "command": "/path/to/hook", "onAdded": false, "onCompleted": true, "onError": true, "enabled": true }
-```

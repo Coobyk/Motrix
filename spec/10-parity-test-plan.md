@@ -70,7 +70,6 @@ the seeded fixture state and compare with `spec/assets/screenshots/`:
 | F2 | Legacy import | `motrix legacy import --root DIR` imports an aria2 `download.session` and tasks appear in `motrix list`. |
 | F3 | GeoIP | `motrix geoip update` downloads an MMDB (redirects followed); `motrix geoip lookup 8.8.8.8` returns a country code. |
 | F4 | Media | `motrix media tools` reports yt-dlp/ffmpeg presence; resolve returns a direct URL when yt-dlp is installed. |
-| F5 | Plugins | `motrix plugins install manifest.json`; `onAdded`/`onCompleted` hooks run with `MOTRIX_*` env; enable/disable works. |
 | F6 | Update | Local manifest served over HTTP; `motrix update check` reports an available version; `update download` writes the file + verifies SHA-256. |
 | F7 | Pairing | `motrix pair code` → approve → token; `/api/pair/*` works and bearer token verifies. |
 | F8 | Bridge | `POST /api/bridge/sniff` stores a detected URL; `GET /api/bridge/detected` returns it. |
@@ -121,7 +120,6 @@ this rewrite.
 | 8 | FTP download through the Blood aria2 engine (local Python FTP server, SHA-256 match) |
 | 9 | XML-RPC `aria2.getVersion` and `aria2.addUri` over `POST /rpc` |
 | 10 | Metalink via JSON-RPC `aria2.addMetalink` and `metalink:` URI (SHA-256 match) |
-| 11 | Plugin hook env, permissions gate, log capture and `plugins test` |
 | 12 | aria2 `--daemon` RPC server and `--lowest-speed-limit` failure (error 5) |
 | 13 | HLS (master + media playlist) and DASH SegmentList muxing output match |
 | 14 | WebSocket `/ws` JSON-RPC handshake + `aria2.getVersion` |

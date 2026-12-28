@@ -77,11 +77,6 @@ nice parity; **Gap** = explicitly not ported.
 
 Recently closed gaps (implemented in the Blood port, see `PARITY.md`):
 
-- Plugin manifests with `onAdded`/`onCompleted`/`onError` shell hooks,
-  install/enable/disable/remove, a BloodUI Plugins view, plus manifest `env`,
-  `permissions` (shell gate), `timeoutSec`, captured hook logs, sandbox mode
-  (cleared env, per-plugin work dir, ulimit caps) and `motrix plugins logs`/`test`
-  (declarative hooks instead of the QuickJS sandbox).
 - Browser-extension bridge over HTTP polling (`/api/bridge/*`) plus device-code
   operator pairing (`/api/pair/*`).
 - NAT-PMP packet codec and `natpmpc`/`upnpc` status; GeoIP MMDB reader,
@@ -106,5 +101,5 @@ Still out of scope:
 
 - Browser web UI (the native BloodUI app is the UI).
 - OS tray icon and native menus (no Blood `ui` API).
-- Full QuickJS plugin sandbox / marketplace, native-messaging extension host,
+- Plugin system (deferred): QuickJS sandbox, marketplace, native-messaging extension host,
   HLS/DASH segment muxing, Windows/macOS installers, upstream aria2 fork.

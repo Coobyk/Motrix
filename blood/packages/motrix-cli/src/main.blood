@@ -31,7 +31,6 @@ fn usage() needs { std.sys.Stdio } {
     out("  nat status\n")
     out("  update check | download [--output FILE]\n")
     out("  pair code [--client NAME] | list | approve <code> | token <code> | show-token | set-token <token>\n")
-    out("  plugins list | install <plugin.json> | remove <id> | enable <id> | disable <id>\n")
     out("  i18n list | get <lang> <key> | json <lang>\n")
     out("  desktop status | autostart on|off | register-handler | uris ...\n")
     out("  serve [--bind HOST:PORT] [--port N]\n")
@@ -618,51 +617,6 @@ fn cmd_pair(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env
     }
 }
 
-fn cmd_plugins(s: motrix.core.settings.Settings, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
-    let pos = positional(args.clone())
-    let sub = motrix.core.util.owned(pos.get_view(0) ?? "list")
-    if sub == "list" {
-        let list = motrix.core.plugins.list()
-        if list.len() == 0 { out("no plugins installed\n"); return 0 }
-        for m in list {
-            out("${m.id}  ${m.name} ${m.version}  ${if m.enabled { "enabled" } else { "disabled" }}\n")
-        }
-        0
-    } else if sub == "install" {
-        let path = motrix.core.util.owned(pos.get_view(1) ?? arg_flag(args.clone(), "--manifest".clone()) ?? "")
-        if path.len() == 0 { return set_err("usage: motrix plugins install <plugin.json>") }
-        let r = motrix.core.plugins.install(path)
-        if r.ok { out("${r.message}\n"); 0 } else { set_err(r.message) }
-    } else if sub == "remove" {
-        let id = motrix.core.util.owned(pos.get_view(1) ?? "")
-        let r = motrix.core.plugins.remove(id)
-        if r.ok { out("${r.message}\n"); 0 } else { set_err(r.message) }
-    } else if sub == "enable" || sub == "disable" {
-        let id = motrix.core.util.owned(pos.get_view(1) ?? "")
-        let r = motrix.core.plugins.set_enabled(id, sub == "enable")
-        if r.ok { out("${r.message}\n"); 0 } else { set_err(r.message) }
-    } else if sub == "logs" {
-        let id = motrix.core.util.owned(pos.get_view(1) ?? "")
-        let path = std.path.join(motrix.core.paths.logs_dir(), "plugin-${id}.log".clone())
-        let text = try { std.sys.Fs.read_text(path.clone())? } catch { _ => "" }
-        if text.len() == 0 { out("no log output yet for $id\n"); return 0 }
-        let lines = text.lines()
-        let start = if lines.len() > 40 { lines.len() - 40 } else { 0 }
-        let i = start
-        while i < lines.len() {
-            out("${lines.get_view(i) ?? ""}\n")
-            i += 1
-        }
-        0
-    } else if sub == "test" {
-        motrix.core.plugins.run_event(s, "test".clone(), "test".clone(), "test".clone(), "".clone())
-        out("plugin hook test dispatched\n")
-        0
-    } else {
-        set_err("usage: motrix plugins [list|install FILE|remove ID|enable ID|disable ID|logs ID|test]")
-    }
-}
-
 fn cmd_i18n(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
     let pos = positional(args.clone())
     let sub = motrix.core.util.owned(pos.get_view(0) ?? "list")
@@ -773,7 +727,6 @@ pub fn main() -> u8 fails { sql.Error } {
                 if cmd == "nat" { return cmd_nat(s, rest) }
                 if cmd == "update" { return cmd_update(s, rest) }
                 if cmd == "pair" { return cmd_pair(rest) }
-                if cmd == "plugins" || cmd == "plugin" { return cmd_plugins(s, rest) }
                 if cmd == "i18n" { return cmd_i18n(rest) }
                 if cmd == "desktop" { return cmd_desktop(rest) }
                 if cmd == "status" {

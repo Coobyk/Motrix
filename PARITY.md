@@ -46,15 +46,15 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 | aria2 WebSocket RPC | `/ws` | `aria2/src/ws.blood` + `--ws-listen-port` | Port (dedicated port) | integration group 14 |
 | aria2 Metalink | `aria2.addMetalink`, `metalink:` | `aria2/src/metalink.blood`, `motrix-core/src/metalink.blood` | Port (Metalink 4) | integration group 10 |
 | aria2 daemon / lowest-speed-limit / max-download-result | `--daemon`, `--lowest-speed-limit`, `--max-download-result` | `aria2/src/{cli,engine,manager}.blood` | Port | integration group 12 |
-| Integration suite | — | `tests/integration.sh` | Port | 14 groups passing in a Heaven sandbox |
+| Integration suite | — | `tests/integration.sh` | Port | 13 groups passing in a Heaven sandbox |
 | Event stream | `/rpc/events` WS | `/api/events` snapshot | Difference | returns current snapshot; UI polls 1 Hz |
-| Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 9 headless BloodUI tests; in-window menu bar; detail panel, search, sort, plugins, tiles |
+| Native desktop UI (BloodUI) | `src/renderer` (React) | `motrix-ui/src/{main,state,view}.blood` | Port (subset) | 9 headless BloodUI tests; in-window menu bar; detail panel, search, sort, tiles |
 | Engine restart | `engine-supervisor.ts` | `aria2.blood` `stop_engine`/`ensure_engine` | Port | `POST /api/engine/restart` |
 | Web auth token | `operator-auth.ts` | `server.blood` + `serve_run` | Port (simple bearer) | 401/200 E2E |
 | Session restore on start | `session-manager.ts` | `aria2.session` + `sync_tasks` (`restore_missing`) | Port | re-adds unfinished non-torrent tasks missing from aria2 |
 | App handler / startup / tray | Electron main | `motrix-core/src/desktop.blood`, `packaging/` | Port (no tray) | autostart file, `magnet:` handler desktop entry, URI extraction; tray needs OS API absent in Blood `ui` |
 | Browser web UI | `src/renderer` (React) | — | Gap (intentional) | native BloodUI app replaces it |
-| Plugin system + marketplace | `core/plugin/*` | `motrix-core/src/plugins.blood`, BloodUI Plugins view | Port (sandboxed shell hooks, not QuickJS) | install/enable/disable/remove; `onAdded`/`onCompleted`/`onError`; env, permissions, timeout, logs, env-cleared sandbox dir; UI tests + CLI + integration group 11 |
+| Plugin system + marketplace | `core/plugin/*` | — | Gap (deferred) | not needed yet |
 | Browser extension bridge / pairing | `core/bridge/*` | `motrix-core/src/{bridge,pairing}.blood`, `/api/bridge/*` | Port (HTTP polling bridge, not WS/native messaging) | pair token, sniffed-link recording, poll snapshot |
 | UPnP / NAT-PMP | `core/nat/*` | `motrix-core/src/nat.blood` | Port (status + external `upnpc`/`natpmpc`, packet codec) | protocol encode/decode unit tests; CLI `nat status` |
 | GeoIP peer database | `core/geoip/*` | `motrix-core/src/geoip.blood` | Port (MMDB reader, download, lookup) | `/api/geoip`, CLI `geoip`, unit tests |
@@ -103,10 +103,9 @@ intentional or behaviourally equivalent variation · **Gap** — not ported.
 
 ## Unported (must be accepted or scheduled)
 
-Remaining gaps: browser web UI (intentional), OS tray icon (no API in Blood
-`ui`), and the upstream custom `aria2` fork. The plugin system runs declarative
-shell hooks rather than an embedded QuickJS sandbox, and the media pipeline
-relies on external `yt-dlp`/`ffmpeg` binaries.
+Remaining gaps: browser web UI (intentional), OS tray icon / native menus (no
+API in Blood `ui`), the deferred plugin system, and the upstream custom `aria2`
+fork. The media pipeline relies on external `yt-dlp`/`ffmpeg` binaries.
 
 ## Legacy scan
 

@@ -85,12 +85,6 @@ pub struct UpdateSettings {
 }
 
 @derive(std.Json)
-pub struct PluginSettings {
-    pub enabled: bool = true,
-    pub allowShell: bool = false,
-}
-
-@derive(std.Json)
 pub struct Settings {
     pub version: u64 = 1,
     pub app: AppSettings = AppSettings {},
@@ -100,7 +94,6 @@ pub struct Settings {
     pub nat: NatSettings = NatSettings {},
     pub media: MediaSettings = MediaSettings {},
     pub update: UpdateSettings = UpdateSettings {},
-    pub plugins: PluginSettings = PluginSettings {},
 }
 
 pub enum Apply {
@@ -563,23 +556,6 @@ fn apply_update(mut u: UpdateSettings, key: str, v: std.json.Value) -> Apply {
     r
 }
 
-fn apply_plugins(mut p: PluginSettings, key: str, v: std.json.Value) -> Apply {
-    let r = match key {
-        "enabled" => {
-            let r = bool_field(v.clone(), "plugins.enabled")
-            if r is .Ok { p.enabled = v.as_bool() ?? true }
-            r
-        }
-        "allowShell" => {
-            let r = bool_field(v.clone(), "plugins.allowShell")
-            if r is .Ok { p.allowShell = v.as_bool() ?? false }
-            r
-        }
-        _ => Apply.Unknown { key: "plugins.$key".clone() },
-    }
-    r
-}
-
 fn apply_section(mut s: Settings, section: str, c: std.json.Cursor) -> Apply {
     let cur = c
     loop {
@@ -597,7 +573,6 @@ fn apply_section(mut s: Settings, section: str, c: std.json.Cursor) -> Apply {
                     "nat" => apply_nat(mut s.nat, key, value),
                     "media" => apply_media(mut s.media, key, value),
                     "update" => apply_update(mut s.update, key, value),
-                    "plugins" => apply_plugins(mut s.plugins, key, value),
                     _ => Apply.Unknown { key: "$section.$key".clone() },
                 }
                 if !(result is .Ok) { return result }
@@ -623,7 +598,7 @@ pub fn apply_patch(mut s: Settings, text: str) -> PatchResult {
             .Some(f) => {
                 let key = try { f.key_str()? } catch { _ => "" }
                 let res = match key {
-                    "app" | "engine" | "web" | "geoip" | "nat" | "media" | "update" | "plugins" => {
+                    "app" | "engine" | "web" | "geoip" | "nat" | "media" | "update" => {
                         let is_obj = try { f.value.kind()? } catch { _ => std.json.Kind.Null }
                         match is_obj {
                             .Object => apply_section(mut s, key, f.value),
@@ -672,7 +647,6 @@ pub fn set_key(mut s: Settings, key: str, raw: str) -> Apply {
         "nat" => apply_nat(mut s.nat, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
         "media" => apply_media(mut s.media, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
         "update" => apply_update(mut s.update, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
-        "plugins" => apply_plugins(mut s.plugins, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
         _ => Apply.Unknown { key: key.clone() },
     }
 }
@@ -706,8 +680,6 @@ pub fn get_key(s: Settings, key: str) -> Option<str> {
         "update.enabled" => std.text.show(s.update.enabled),
         "update.channel" => s.update.channel.clone(),
         "update.manifestUrl" => s.update.manifestUrl.clone(),
-        "plugins.enabled" => std.text.show(s.plugins.enabled),
-        "plugins.allowShell" => std.text.show(s.plugins.allowShell),
         "engine.rpcPort" => std.text.show(s.engine.rpcPort),
         "engine.rpcSecret" => "••••••••".clone(),
         "engine.listenPort" => std.text.show(s.engine.listenPort),

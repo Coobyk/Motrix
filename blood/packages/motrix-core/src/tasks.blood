@@ -222,7 +222,6 @@ pub fn create_task(s: motrix.core.settings.Settings, req: CreateRequest) -> Crea
         finishedAt: .None,
     }
     let _ = try { motrix.core.db.save_task(task.clone())? } catch { _ => () }
-    motrix.core.plugins.run_event(s.clone(), "added".clone(), task.id.clone(), task.name.clone(), task.infoHash ?? "".clone())
     // Immediately fetch status so the name/progress are right.
     let refreshed = refresh_task_fields(s, e, task.clone())
     CreateOutcome.Ok { task: refreshed }
@@ -380,7 +379,6 @@ pub fn sync_tasks(s: motrix.core.settings.Settings) -> Vec<motrix.core.db.Task> 
                             "Saved to ${updated.saveDir}".clone()
                         }
                         let _ = try { motrix.core.db.add_notification(kind, title, body, .Some(updated.id.clone()), motrix.core.util.now_ms())? } catch { _ => () }
-                        motrix.core.plugins.run_event(s.clone(), if updated.status == "error" { "error".clone() } else { "completed".clone() }, updated.id.clone(), updated.name.clone(), updated.infoHash ?? "".clone())
                     }
                     let _ = try { motrix.core.db.save_task(updated.clone())? } catch { _ => () }
                     out.push(move updated)
@@ -624,7 +622,6 @@ fn create_bt_task(s: motrix.core.settings.Settings, req: CreateRequest, torrent:
         finishedAt: Option.None,
     }
     let _ = try { motrix.core.db.save_task(task.clone())?; () } catch { _ => () }
-    motrix.core.plugins.run_event(s.clone(), "added".clone(), task.id.clone(), task.name.clone(), "".clone())
     spawn_bt_worker(id.clone(), dir, task_source)
     CreateOutcome.Ok { task }
 }

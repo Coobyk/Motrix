@@ -179,7 +179,6 @@ the HTTP API and JSON-RPC endpoint (`GET /` returns a JSON info message).
 | GET | `/api/nat` | NAT mapping status |
 | GET | `/api/update` | update check; POST `/api/update/download` `{url, sha256?, output?}` |
 | POST | `/api/pair/start` | `{client}` → `{code, expiresAt}` (public); approve/exchange under `/api/pair/*` |
-| GET/POST | `/api/plugins` | list / `{action: install|remove|enable|disable, path?, id?}` |
 | GET | `/api/i18n/{lang}` | translations JSON for a locale |
 | GET | `/api/desktop` | autostart/handler status; POST `/api/desktop/autostart` `{enabled, binary?}` |
 | POST | `/api/bridge/pair` | bridge token; `/sniff` `{url, title}`; GET `/detected`; POST `/poll` |
@@ -194,7 +193,6 @@ motrix geoip status | update | lookup <ip>
 motrix nat status
 motrix update check | download [--output FILE]
 motrix pair code [--client NAME] | list | approve <code> | token <code> | show-token
-motrix plugins list | install <plugin.json> | remove <id> | enable <id> | disable <id>
 motrix i18n list | get <lang> <key> | json <lang>
 motrix desktop status | autostart on|off | register-handler | uris ...
 ```
