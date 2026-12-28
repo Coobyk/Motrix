@@ -10,6 +10,7 @@ HTTP_PORT="${HTTP_PORT:-18290}"
 RPC_PORT="${RPC_PORT:-18291}"
 API_PORT="${API_PORT:-18292}"
 COOKIE_PORT="${COOKIE_PORT:-18293}"
+FTP_PORT="${FTP_PORT:-18294}"
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   mkdir -p "$DIST"
@@ -40,7 +41,7 @@ KPY
 }
 cleanup() {
   set +e
-  for pid in "${SEED_PID:-}" "${ARIA_PID:-}" "${HTTP_PID:-}" "${API_PID:-}" "${COOKIE_PID:-}"; do
+  for pid in "${SEED_PID:-}" "${ARIA_PID:-}" "${HTTP_PID:-}" "${API_PID:-}" "${COOKIE_PID:-}" "${FTP_PID:-}"; do
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; fi
   done
   kill_stale
@@ -227,6 +228,93 @@ printf '127.0.0.1\tFALSE\t/\tFALSE\t0\tsession\tok\n' > "$TMP/cookies.txt"
 [ -f "$TMP/cond/cond.bin.lastmod" ] || { echo "conditional-get marker missing"; exit 1; }
 "$DIST/aria2c" --dir "$TMP/cond" --conditional-get "http://127.0.0.1:$COOKIE_PORT/cond.bin" >/dev/null || { echo "conditional-get second run failed"; exit 1; }
 kill "$COOKIE_PID" 2>/dev/null || true
+echo "  ok"
+
+echo "[8] FTP download via the Blood aria2c engine"
+cat > "$TMP/ftp_server.py" <<'FPS'
+import os, socket, sys, threading
+
+ROOT = sys.argv[1]
+PORT = int(sys.argv[2])
+
+def handle(conn):
+    conn.sendall(b"220 test ftp\r\n")
+    data_listener = None
+    f = conn.makefile("rb")
+    def send(s):
+        conn.sendall(s.encode() + b"\r\n")
+    while True:
+        line = f.readline()
+        if not line:
+            break
+        parts = line.decode(errors="replace").strip().split()
+        if not parts:
+            continue
+        cmd = parts[0].upper()
+        if cmd == "USER":
+            send("331 Password required")
+        elif cmd == "PASS":
+            send("230 Logged in")
+        elif cmd in ("TYPE", "MODE"):
+            send("200 OK")
+        elif cmd == "SYST":
+            send("215 UNIX Type: L8")
+        elif cmd == "EPSV":
+            data_listener = socket.socket()
+            data_listener.bind(("127.0.0.1", 0))
+            data_listener.listen(1)
+            p = data_listener.getsockname()[1]
+            send("229 Entering Extended Passive Mode (|||%d|)" % p)
+        elif cmd == "PASV":
+            data_listener = socket.socket()
+            data_listener.bind(("127.0.0.1", 0))
+            data_listener.listen(1)
+            p = data_listener.getsockname()[1]
+            send("227 Entering Passive Mode (127,0,0,1,%d,%d)" % (p >> 8, p & 255))
+        elif cmd == "SIZE":
+            path = os.path.join(ROOT, parts[1].lstrip("/"))
+            try:
+                send("213 %d" % os.path.getsize(path))
+            except Exception:
+                send("550 not found")
+        elif cmd == "RETR":
+            path = os.path.join(ROOT, parts[1].lstrip("/"))
+            try:
+                data = open(path, "rb").read()
+            except Exception:
+                send("550 not found")
+                continue
+            send("150 Opening data connection")
+            dconn, _ = data_listener.accept()
+            dconn.sendall(data)
+            dconn.close()
+            data_listener.close()
+            data_listener = None
+            send("226 Transfer complete")
+        elif cmd == "QUIT":
+            send("221 Bye")
+            break
+        else:
+            send("200 OK")
+    conn.close()
+
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", PORT))
+srv.listen(5)
+while True:
+    c, _ = srv.accept()
+    threading.Thread(target=handle, args=(c,), daemon=True).start()
+FPS
+python3 "$TMP/ftp_server.py" "$TMP/www" "$FTP_PORT" >/dev/null 2>&1 &
+FTP_PID=$!
+sleep 0.5
+"$DIST/motrix" add "ftp://127.0.0.1:$FTP_PORT/data.bin" --dir "$TMP/ftp-dl" >/dev/null
+st=$(wait_task_status "data.bin")
+[ "$st" = "completed" ] || { echo "ftp download failed: $st"; exit 1; }
+sha_ftp=$(sha256sum "$TMP/ftp-dl/data.bin" | awk '{print $1}')
+[ "$sha_src" = "$sha_ftp" ] || { echo "ftp checksum mismatch"; exit 1; }
+kill "$FTP_PID" 2>/dev/null || true
 echo "  ok"
 
 echo "[6] HTTP API"

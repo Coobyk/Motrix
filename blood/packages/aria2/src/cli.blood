@@ -91,7 +91,7 @@ fn print_summary(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>) 
     failed
 }
 
-fn run_batch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: aria2.options.Options) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Process, http.Client, std.tasks.Tasks } {
+fn run_batch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: aria2.options.Options) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Process, http.Client, std.tasks.Tasks, std.os.Libc } {
     let width = opts.max_concurrent_downloads
     if width < 1 { width = 1 }
     if width > 8 { width = 8 }
@@ -106,7 +106,7 @@ fn run_batch(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts
     if failed > 0 { 1 } else { 0 }
 }
 
-fn run_rpc(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: aria2.options.Options) -> u8 needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+fn run_rpc(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: aria2.options.Options) -> u8 needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Stdio, http.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.os.Libc } {
     let width = opts.max_concurrent_downloads
     if width < 1 { width = 1 }
     if width > 8 { width = 8 }
@@ -125,7 +125,7 @@ fn run_rpc(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, opts: 
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
         let argv = std.os.args()
         let args = Vec.new<str>()
         let i: u64 = 0

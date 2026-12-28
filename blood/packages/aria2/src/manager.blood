@@ -25,7 +25,7 @@ pub fn clone_state(state: std.sync.Shared<std.sync.Mutex<Manager>>) -> std.sync.
 
 pub fn valid_url(u: str) -> bool {
     let lower = std.text.lower(u.trim())
-    lower.starts_with("http://") || lower.starts_with("https://")
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ftp://")
 }
 
 pub fn add_uri(state: std.sync.Shared<std.sync.Mutex<Manager>>, urls: Vec<str>, patch: aria2.options.Options, paused: bool) -> str needs { std.sys.Clock } {

@@ -1,0 +1,294 @@
+namespace aria2.ftp
+
+pub struct FtpUrl {
+    pub ok: bool,
+    pub host: str,
+    pub port: u16,
+    pub user: str,
+    pub pass: str,
+    pub path: str,
+    pub name: str,
+}
+
+pub struct FtpResult {
+    pub ok: bool,
+    pub bytes: u64,
+    pub error_code: i64,
+    pub message: str,
+}
+
+pub fn parse_url(url: str) -> FtpUrl {
+    let fail = FtpUrl { ok: false, host: "".clone(), port: 21, user: "".clone(), pass: "".clone(), path: "".clone(), name: "".clone() }
+    if !url.starts_with("ftp://") { return fail }
+    let rest = url[6..url.len()]
+    let slash = match aria2.util.find_index(rest, "/") { .Some(i) => i, .None => rest.len() }
+    let authority = rest[0..slash]
+    let raw_path = if slash < rest.len() { rest[slash..rest.len()] } else { "/" }
+    let user = "anonymous".clone()
+    let pass = "anonymous@".clone()
+    let hostport = aria2.util.owned(authority)
+    match aria2.util.last_index(authority, "@") {
+        .Some(i) => {
+            let cred = authority[0..i]
+            match aria2.util.find_index(cred, ":") {
+                .Some(c) => {
+                    user = aria2.util.owned(cred[0..c])
+                    pass = aria2.util.owned(cred[c + 1..cred.len()])
+                }
+                .None => user = aria2.util.owned(cred),
+            }
+            hostport = aria2.util.owned(authority[i + 1..authority.len()])
+        }
+        .None => {}
+    }
+    let host = hostport.clone()
+    let mut_port = 21u16
+    match aria2.util.find_index(hostport.clone(), ":") {
+        .Some(i) => {
+            host = aria2.util.owned(hostport[0..i])
+            let p = aria2.util.parse_u64_opt(hostport[i + 1..hostport.len()]) ?? 21
+            if p > 0 && p <= 65535 { mut_port = p.to_u16() }
+        }
+        .None => {}
+    }
+    let decoded = aria2.util.percent_decode(aria2.util.owned(raw_path))
+    let path = aria2.util.owned(decoded)
+    if !path.starts_with("/") { path = "/${path}" }
+    let name = aria2.util.url_basename(path.clone())
+    let final_name = if name.len() == 0 || path.ends_with("/") { "index".clone() } else { name }
+    FtpUrl { ok: true, host, port: mut_port, user, pass, path, name: final_name }
+}
+
+fn close_fd(move fd: std.os.Fd) needs { std.os.Libc } {
+    let _ = try { std.os.close(move fd)?; () } catch { _ => () }
+}
+
+fn recv_byte(fd: std.os.Fd) -> i32 needs { std.os.Libc } {
+    let buf: [u8; 1] = [0u8; 1]
+    let n = try { std.os.recv(fd, mut buf)? } catch { _ => return -1 }
+    if n == 0 { return -1 }
+    buf[0].to_i32()
+}
+
+fn read_line(fd: std.os.Fd) -> Option<str> needs { std.os.Libc } {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < 4096 {
+        let c = recv_byte(fd)
+        if c < 0 { break }
+        if c == 10 { return Option.Some(b.to_str() ?? "") }
+        if c != 13 { b.push_byte(c.to_u8()) }
+        i += 1
+    }
+    if b.len() == 0 { return Option.None }
+    Option.Some(b.to_str() ?? "")
+}
+
+fn read_reply(fd: std.os.Fd) -> (i32, str) needs { std.os.Libc } {
+    let b = std.bytes.Bytes.new()
+    let code: i32 = -1
+    let i: u64 = 0
+    while i < 64 {
+        match read_line(fd) {
+            .Some(line) => {
+                b.push_str(line.clone())
+                b.push_byte(32)
+                if line.len() >= 4 {
+                    match aria2.util.parse_i64_opt(line[0..3]) {
+                        .Some(c) => {
+                            code = c.to_i32()
+                            if line.byte(3) != 45 { break }
+                        }
+                        .None => {}
+                    }
+                }
+            }
+            .None => break,
+        }
+        i += 1
+    }
+    (code, b.to_str() ?? "")
+}
+
+fn send_cmd(fd: std.os.Fd, cmd: str) needs { std.os.Libc } {
+    let line = "${cmd}\r\n"
+    let _ = try { std.os.send_all(fd, std.bytes.of_str(line))?; true } catch { _ => false }
+}
+
+fn connect_host(host: str, port: u16) -> Option<std.os.Fd> needs { std.os.Libc } {
+    let addrs = try { std.sys.SocketAddr.from_dns([host.clone()], port)? } catch { _ => return Option.None }
+    for a in addrs {
+        let connected: Option<std.os.Fd> = try { Option.Some(std.os.tcp_connect_addr(a, Option.None)?) } catch { _ => Option.None }
+        match connected {
+            .Some(fd) => return Option.Some(fd),
+            .None => {}
+        }
+    }
+    Option.None
+}
+
+fn parse_pasv(text: str) -> Option<(str, u16)> {
+    let open = match aria2.util.find_index(text.clone(), "(") { .Some(i) => i, .None => return Option.None }
+    let close = match aria2.util.last_index(text.clone(), ")") { .Some(i) => i, .None => text.len() }
+    if close <= open { return Option.None }
+    let inner = aria2.util.owned(text[open + 1..close])
+    let nums = Vec.new<u64>()
+    for part in inner.split(",") {
+        let n = aria2.util.parse_u64_opt(part.trim()) ?? 999
+        if n > 255 { return Option.None }
+        nums.push(n)
+    }
+    if nums.len() < 6 { return Option.None }
+    let host = "${nums[0]}.${nums[1]}.${nums[2]}.${nums[3]}"
+    let port = (nums[4] * 256 + nums[5]).to_u16()
+    Option.Some((host, port))
+}
+
+fn parse_epsv(text: str) -> Option<u16> {
+    let open = match aria2.util.find_index(text.clone(), "(|||") { .Some(i) => i, .None => return Option.None }
+    let rest = text[open + 4..text.len()]
+    let bar = match aria2.util.find_index(rest.clone(), "|") { .Some(i) => i, .None => return Option.None }
+    let p = aria2.util.parse_u64_opt(rest[0..bar].trim()) ?? 0
+    if p == 0 || p > 65535 { return Option.None }
+    Option.Some(p.to_u16())
+}
+
+pub fn fetch(url: str, out_path: str, offset: u64, limit: u64) -> FtpResult needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let fail = FtpResult { ok: false, bytes: 0, error_code: 1, message: "".clone() }
+    let u = parse_url(url)
+    if !u.ok {
+        fail.message = "invalid FTP URL".clone()
+        return fail
+    }
+    let conn = match connect_host(u.host.clone(), u.port) {
+        .Some(fd) => fd,
+        .None => {
+            fail.message = "FTP connection failed".clone()
+            return fail
+        }
+    }
+    defer close_fd(move conn)
+
+    let (c0, t0) = read_reply(conn)
+    if c0 != 220 {
+        fail.message = "FTP greeting failed ($c0)".clone()
+        return fail
+    }
+    send_cmd(conn, "USER ${u.user}")
+    let (c1, _) = read_reply(conn)
+    if c1 == 331 {
+        send_cmd(conn, "PASS ${u.pass}")
+        let (c2, _) = read_reply(conn)
+        if c2 != 230 {
+            fail.message = "FTP login failed ($c2)".clone()
+            return fail
+        }
+    } else if c1 != 230 {
+        fail.message = "FTP login failed ($c1)".clone()
+        return fail
+    }
+    send_cmd(conn, "TYPE I")
+    let _ = read_reply(conn)
+    let mut_offset = offset
+    if mut_offset > 0 {
+        send_cmd(conn, "REST ${mut_offset}")
+        let (cr, _) = read_reply(conn)
+        if cr != 350 { mut_offset = 0 }
+    }
+    // Data channel: prefer EPSV, fall back to PASV.
+    send_cmd(conn, "EPSV")
+    let (e1, etext) = read_reply(conn)
+    let mut_dhost = u.host.clone()
+    let dport: u16 = 0
+    match e1 {
+        229 => match parse_epsv(etext) {
+            .Some(p) => dport = p,
+            .None => 0u16,
+        },
+        _ => 0u16,
+    }
+    if dport == 0 {
+        send_cmd(conn, "PASV")
+        let (p1, ptext) = read_reply(conn)
+        if p1 == 227 {
+            match parse_pasv(ptext) {
+                .Some((h, p)) => {
+                    mut_dhost = h
+                    dport = p
+                }
+                .None => {
+                    fail.message = "FTP PASV failed".clone()
+                    return fail
+                }
+            }
+        } else {
+            fail.message = "FTP data channel failed ($p1)".clone()
+            return fail
+        }
+    }
+    let data_fd = match connect_host(mut_dhost.clone(), dport) {
+        .Some(fd) => fd,
+        .None => {
+            fail.message = "FTP data connection failed".clone()
+            return fail
+        }
+    }
+    defer close_fd(move data_fd)
+    send_cmd(conn, "RETR ${u.path}")
+    let (r1, rtext) = read_reply(conn)
+    if r1 != 150 && r1 != 125 {
+        fail.message = "FTP RETR failed ($r1)".clone()
+        return fail
+    }
+    let data = std.bytes.Bytes.new()
+    if mut_offset > 0 {
+        let prev_opt = try { Option.Some(std.sys.Fs.read(out_path.clone())?) } catch { _ => Option.None<Vec<u8>> }
+        match prev_opt {
+            .Some(prev) => {
+                if prev.len() > mut_offset { data.push_bytes(prev.view_of()[0..mut_offset]) }
+            }
+            .None => {}
+        }
+    }
+    let buf: [u8; 8192] = [0u8; 8192]
+    let total: u64 = 0
+    let reading = true
+    while reading {
+        let n = try { std.os.recv(data_fd, mut buf)? } catch { _ => break }
+        if n == 0 { break }
+        let take = if limit > 0 && total + n > limit { limit - total } else { n }
+        data.push_bytes(buf[0..take])
+        total += take
+        if limit > 0 && total >= limit { break }
+    }
+    let _ = read_reply(conn)
+    send_cmd(conn, "QUIT")
+    let total_bytes = data.len()
+    let wrote = try { std.sys.Fs.write(out_path.clone(), std.bytes.Bytes.into_vec(move data))?; true } catch { _ => false }
+    if !wrote {
+        fail.message = "could not write output file".clone()
+        return fail
+    }
+    FtpResult { ok: true, bytes: total_bytes, error_code: 0, message: "".clone() }
+}
+
+pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, task: aria2.task.Task) needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let gid = task.gid.clone()
+    let o = task.options.clone()
+    let u = parse_url(task.url.clone())
+    if !u.ok {
+        aria2.manager.set_status(state, gid, "error".clone(), 1, "invalid FTP URL")
+        return
+    }
+    let _ = aria2.util.ensure_dir(o.dir.clone())
+    let name0 = if o.out.len() > 0 { aria2.util.sanitize_name(o.out.clone()) } else { aria2.util.sanitize_name(u.name.clone()) }
+    let out_path = std.path.join(o.dir.clone(), name0.clone())
+    let _ = aria2.manager.set_resolved(state, gid.clone(), name0.clone(), 0, Vec.new<aria2.task.Segment>(), task.url.clone())
+    let r = fetch(task.url.clone(), out_path.clone(), 0, 0)
+    if r.ok {
+        aria2.manager.update_progress(state, gid.clone(), r.bytes, 0, 1)
+        aria2.manager.set_status(state, gid.clone(), "complete".clone(), 0, "")
+    } else {
+        aria2.manager.set_status(state, gid.clone(), "error".clone(), r.error_code, r.message)
+    }
+}

@@ -53,6 +53,8 @@ upstream does), and BitTorrent uses
   engine status; light/dark themes; sidebar navigation; scrollable task list.
 - **Headless server** (`motrix serve`) — the same core over HTTP API + JSON-RPC
   for server/NAS use (no browser UI).
+- **FTP downloads** — `ftp://` URLs (anonymous or `user:pass@host`, passive
+  mode, `EPSV`/`PASV`, SIZE) are handled by the Blood aria2 engine.
 - **Checksum verification and download hooks** — the Blood aria2 engine verifies
   `--checksum=sha-256=…`/`sha-1=…` and runs `--on-download-start`,
   `--on-download-complete` and `--on-download-error` shells with aria2's
@@ -236,8 +238,8 @@ README.upstream.md          original Motrix README (v2.7.2)
 
 `tests/integration.sh` builds the binaries and exercises the port end to end
 (HTTP fixture server, Blood `aria2c` JSON-RPC conformance, checksum rejection,
-cookies + conditional-get, torrent creation, a local btorrent seeder →
-`motrix-bt` transfer with SHA-256 check, and the HTTP API):
+cookies + conditional-get, FTP download, torrent creation, a local btorrent
+seeder → `motrix-bt` transfer with SHA-256 check, and the HTTP API):
 
 ```bash
 blood pkg fetch            # once, inside blood/
@@ -251,9 +253,9 @@ Clang 21):
 
 - `blood pkg fetch` — 8 verified dependencies
 - `blood check` — ok
-- `blood test` — 42/42 passing (core, 9 headless BloodUI, aria2 rewrite)
-- `tests/integration.sh` — all 7 groups pass (CLI, RPC protocol, checksum,
-  cookies/conditional-get, torrent creator, BitTorrent transfer, HTTP API)
+- `blood test` — 43/43 passing (core, 9 headless BloodUI, aria2 rewrite)
+- `tests/integration.sh` — all 8 groups pass (CLI, RPC protocol, checksum,
+  cookies/conditional-get, FTP, torrent creator, BitTorrent transfer, HTTP API)
 - `blood build motrix.cli.main` — builds the `motrix` binary
 - `blood build motrix.ui.main` — builds the `motrix-ui` desktop binary
 - Real E2E: local fixture server → `motrix add` → download completes

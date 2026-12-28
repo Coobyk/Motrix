@@ -118,3 +118,4 @@ this rewrite.
 | 5 | BitTorrent transfer: local btorrent seeder → `motrix-bt` worker, SHA-256 match |
 | 6 | HTTP API endpoints all return 200 |
 | 7 | aria2 cookies (`--load-cookies`) and conditional-get marker |
+| 8 | FTP download through the Blood aria2 engine (local Python FTP server, SHA-256 match) |

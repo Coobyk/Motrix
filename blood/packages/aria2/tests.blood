@@ -229,3 +229,17 @@ test "checksum, hooks, cookies and conditional-get options parse" {
     assert aria2.options.apply(mut o, "on-download-start".clone(), "echo start".clone())
     assert o.on_download_start == "echo start"
 }
+
+test "ftp url parsing" {
+    let u = aria2.ftp.parse_url("ftp://user:pass@example.com:2121/dir/file%20name.bin")
+    assert u.ok
+    assert u.host == "example.com"
+    assert u.port == 2121
+    assert u.user == "user"
+    assert u.pass == "pass"
+    assert u.path == "/dir/file name.bin"
+    assert u.name == "file name.bin"
+    let a = aria2.ftp.parse_url("ftp://example.com/pub/a.bin")
+    assert a.ok && a.user == "anonymous" && a.port == 21 && a.name == "a.bin"
+    assert !aria2.ftp.parse_url("http://example.com/a").ok
+}

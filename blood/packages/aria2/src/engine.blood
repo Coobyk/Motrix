@@ -440,9 +440,13 @@ fn finish_err(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, o: 
     run_hook(o, o.on_download_error.clone(), gid, out_path)
 }
 
-pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, task: aria2.task.Task) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
+pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, task: aria2.task.Task) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio, std.os.Libc } {
     let gid = task.gid.clone()
     let o = task.options.clone()
+    if std.text.lower(task.url.clone()).starts_with("ftp://") {
+        aria2.ftp.run_task(state, task)
+        return
+    }
     run_hook(o.clone(), o.on_download_start.clone(), gid.clone(), task.url.clone())
     let _ = aria2.util.ensure_dir(o.dir.clone())
     let p = probe(task.url.clone(), o.clone())
@@ -599,7 +603,7 @@ pub fn run_task(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, t
     finish_ok(state, o.clone(), gid.clone(), out_path.clone())
 }
 
-pub fn worker_loop(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, stop_when_idle: bool) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
+pub fn worker_loop(state: std.sync.Shared<std.sync.Mutex<aria2.manager.Manager>>, stop_when_idle: bool) needs { http.Client, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio, std.os.Libc } {
     loop {
         if aria2.manager.shutdown_requested(state) { return }
         match aria2.manager.take_next(state) {
