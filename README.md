@@ -54,7 +54,8 @@ upstream does), and BitTorrent uses
 - **Headless server** (`motrix serve`) — the same core over HTTP API + JSON-RPC
   for server/NAS use (no browser UI).
 - **FTP downloads** — `ftp://` URLs (anonymous or `user:pass@host`, passive
-  mode, `EPSV`/`PASV`, SIZE) are handled by the Blood aria2 engine.
+  mode with `EPSV` and `PASV` fallback, `REST` resume) are handled by the
+  Blood aria2 engine (no FTPS/SFTP).
 - **Checksum verification and download hooks** — the Blood aria2 engine verifies
   `--checksum=sha-256=…`/`sha-1=…` and runs `--on-download-start`,
   `--on-download-complete` and `--on-download-error` shells with aria2's
