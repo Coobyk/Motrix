@@ -123,9 +123,35 @@ fn tasks_panel(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(group_item(state.clone(), "waiting".clone(), "❙❙", "Waiting", p))
         .child(group_item(state.clone(), "stopped".clone(), "■", "Stopped", p))
         .child(bloodui.div().flex_1())
-        .child(bloodui.div().flex_col().gap(2.0).px(10.0).py(8.0)
-            .child(tm("${motrix.core.util.format_speed(s.downloadSpeed.to_i64())} ↓", 11.0, p.muted))
-            .child(tm("${motrix.core.util.format_speed(s.uploadSpeed.to_i64())} ↑", 11.0, p.muted)))
+        .child(bloodui.div().flex_col().gap(6.0).px(10.0).py(8.0)
+            .child(sparkline(state.down_history.clone(), 26.0, p.accent, p))
+            .child(sparkline(state.up_history.clone(), 12.0, p.muted, p))
+            .child(bloodui.div().flex_row().items_center().gap(8.0)
+                .child(tm("${motrix.core.util.format_speed(s.downloadSpeed.to_i64())} ↓", 11.0, p.text))
+                .child(tm("${motrix.core.util.format_speed(s.uploadSpeed.to_i64())} ↑", 11.0, p.muted))))
+}
+
+fn sparkline(samples: Vec<u64>, height: f32, color: bloodui.Rgba, p: Palette) -> bloodui.Div {
+    let count = 44u64
+    let max: u64 = 1
+    for v in samples.clone() { if v > max { max = v } }
+    let bars = bloodui.div().flex_row().items_end().h(.Px(height)).w_full()
+    let start = if samples.len() > count { samples.len() - count } else { 0 }
+    let lead = count - (samples.len() - start)
+    let i = 0u64
+    while i < lead {
+        bars = bars.child(bloodui.div().w(.Px(4.0)).h(.Px(1.0)).bg(p.pill))
+        i = i + 1
+    }
+    let j = start
+    while j < samples.len() {
+        let v = samples[j]
+        let frac = v.to_f32() / max.to_f32()
+        let h = 1.0 + frac * (height - 1.0)
+        bars = bars.child(bloodui.div().w(.Px(4.0)).h(.Px(h)).bg(color))
+        j = j + 1
+    }
+    bars
 }
 
 fn task_card(task: motrix.core.db.Task, lang: str, p: Palette) -> bloodui.Div {

@@ -8,6 +8,8 @@ pub struct UiState {
     pub settings: Option<motrix.core.settings.Settings> = .None,
     pub tasks: Vec<motrix.core.db.Task> = [],
     pub stats: Option<motrix.core.tasks.Stats> = .None,
+    pub down_history: Vec<u64> = [],
+    pub up_history: Vec<u64> = [],
     pub engine_ready: bool = false,
     pub engine_version: str = "",
     pub filter: str = "all",

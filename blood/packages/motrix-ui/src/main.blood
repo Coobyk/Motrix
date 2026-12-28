@@ -21,6 +21,10 @@ fn refresh_data(mut app: bloodui.App) needs { std.sys.Fs, std.sys.Env, std.sys.C
         state.settings = Option.Some(s.clone())
         state.tasks = tasks.clone()
         state.stats = Option.Some(stats.clone())
+        state.down_history.push(stats.downloadSpeed)
+        state.up_history.push(stats.uploadSpeed)
+        if state.down_history.len() > 44 { let _ = state.down_history.remove(0) ?? 0u64 }
+        if state.up_history.len() > 44 { let _ = state.up_history.remove(0) ?? 0u64 }
         state.engine_ready = alive
         state.engine_version = ver.clone()
         state.trackers = trackers.clone()

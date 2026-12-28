@@ -52,6 +52,8 @@ fn sample_state() -> motrix.ui.state.UiState {
             read: false,
         }],
         unread: 1,
+        down_history: [90000, 120000, 150000, 110000, 160000, 140000, 120000],
+        up_history: [0, 1000, 0, 2000, 1000, 0, 500],
     }
 }
 
