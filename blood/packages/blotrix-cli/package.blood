@@ -1,6 +1,6 @@
 Package {
     name: "blotrix.cli"
-    version: "0.1.0"
+    version: "0.1.3"
     entry: "blotrix.cli.main"
     deps: [
         Dep { name: "blotrix.core", source: .Path { path: "../blotrix-core" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }

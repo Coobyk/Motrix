@@ -1,6 +1,6 @@
 namespace blotrix.core.update
 
-pub const CURRENT_VERSION: str = "0.1.0"
+pub const CURRENT_VERSION: str = "0.1.3"
 
 @derive(std.Json)
 pub struct UpdateCheck {

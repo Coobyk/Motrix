@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BLOOD="$ROOT/blood"
 DIST="$ROOT/dist"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.1.3}"
 ARCH="${ARCH:-x86_64}"
 APPDIR="$DIST/Blotrix.AppDir"
 TOOL="${APPIMAGETOOL:-appimagetool}"

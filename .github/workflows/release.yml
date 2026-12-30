@@ -132,6 +132,8 @@ jobs:
       - name: Build and package
         run: |
           set -euo pipefail
+          VERSION="${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
+          export VERSION="${VERSION#v}"
           chmod +x packaging/macos/build-macos-app.sh
           packaging/macos/build-macos-app.sh
 
