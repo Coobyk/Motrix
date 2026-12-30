@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Blotrix
+Comment=Download manager
+Exec=blotrix-ui %u
+Terminal=false
+Categories=Network;FileTransfer;
+MimeType=x-scheme-handler/magnet;x-scheme-handler/blotrix;

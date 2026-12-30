@@ -1,0 +1,283 @@
+namespace blotrix.ui.state
+
+@derive(Copy, Eq)
+pub enum View { Dashboard, Downloads, Trackers, Notifications, Settings }
+
+pub struct UiState {
+    pub view: View = .Dashboard,
+    pub settings: Option<blotrix.core.settings.Settings> = .None,
+    pub tasks: Vec<blotrix.core.db.Task> = [],
+    pub stats: Option<blotrix.core.tasks.Stats> = .None,
+    pub down_history: Vec<u64> = [],
+    pub up_history: Vec<u64> = [],
+    pub engine_ready: bool = false,
+    pub engine_version: str = "",
+    pub filter: str = "all",
+    pub scroll: f32 = 0.0,
+    pub add_open: bool = false,
+    pub add_url: str = "",
+    pub add_dir: str = "",
+    pub add_paused: bool = false,
+    pub edit_key: str = "",
+    pub edit_value: str = "",
+    pub tracker_editing: bool = false,
+    pub tracker_value: str = "",
+    pub search: str = "",
+    pub sort: str = "name",
+    pub group: str = "downloading",
+    pub drawer_open: bool = false,
+    pub detail_id: str = "",
+    pub detail_files: Vec<blotrix.core.tasks.FileInfo> = [],
+    pub pending: Option<str> = .None,
+    pub message: str = "",
+    pub trackers: Vec<str> = [],
+    pub notifications: Vec<blotrix.core.db.Notification> = [],
+    pub unread: u64 = 0,
+    pub lang: str = "en",
+    pub dark: bool = false,
+    pub system_dark: bool = false,
+    pub theme_poll_ms: i64 = 0,
+}
+
+impl bloodui.Global for UiState { fn key() -> str { "blotrix.ui.state" } }
+
+pub fn effective_dark(theme: str, system_dark: bool) -> bool {
+    if theme == "dark" { return true }
+    if theme == "light" { return false }
+    system_dark
+}
+
+pub fn owned(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    b.to_str() ?? ""
+}
+
+fn drop_last(s: str) -> str {
+    let n = s.len()
+    if n == 0 { return owned(s) }
+    let cut = s.floor_char_boundary(n - 1)
+    owned(s[0..cut])
+}
+
+fn get_setting(state: UiState, key: str) -> str {
+    match state.settings.clone() {
+        .Some(s) => match blotrix.core.settings.get_key(s, key.clone()) {
+            .Some(v) => v,
+            .None => "".clone(),
+        },
+        .None => "".clone(),
+    }
+}
+
+pub fn on_mouse(mut app: bloodui.App, event: bloodui.MouseDispatch) -> bool {
+    if !(event.event is .Up(_)) { return false }
+    let .Some(id) = event.element else { return false }
+    let name = id.value.clone()
+    app.update_global<UiState, bool> { state, _ => apply_click(mut state, name.clone()) } ?? false
+}
+
+pub fn apply_click(mut state: UiState, name: str) -> bool {
+    if name == "nav:dashboard" { state.view = .Dashboard; return true }
+    if name == "nav:downloads" { state.view = .Downloads; return true }
+    if name == "nav:trackers" { state.view = .Trackers; return true }
+    if name == "nav:notifications" { state.view = .Notifications; return true }
+    if name == "nav:settings" { state.view = .Settings; return true }
+    if name == "open-add" {
+        state.add_open = true
+        state.add_url = "".clone()
+        state.add_dir = get_setting(state.clone(), "app.defaultSaveDir".clone())
+        state.add_paused = false
+        state.edit_key = "".clone()
+        state.tracker_editing = false
+        return true
+    }
+    if name == "add-cancel" {
+        state.add_open = false
+        return true
+    }
+    if name == "add-submit" {
+        state.pending = Option.Some("add".clone())
+        return true
+    }
+    if name == "add-paused" {
+        state.add_paused = !state.add_paused
+        return true
+    }
+    if name == "theme-toggle" {
+        state.dark = !state.dark
+        state.pending = Option.Some("theme".clone())
+        return true
+    }
+    if name.starts_with("apply:") {
+        state.pending = Option.Some("set:${owned(name[6..name.len()])}")
+        return true
+    }
+    if name.starts_with("toggle:") {
+        let key = owned(name[7..name.len()])
+        let current = get_setting(state.clone(), key.clone())
+        let next = if current == "true" { "false".clone() } else { "true".clone() }
+        state.pending = Option.Some("set:${key}=${next}")
+        return true
+    }
+    if name == "dismiss-message" {
+        state.message = "".clone()
+        return true
+    }
+    if name.starts_with("act:detail:") {
+        state.detail_id = owned(name[11..name.len()])
+        state.detail_files = Vec.new<blotrix.core.tasks.FileInfo>()
+        return true
+    }
+    if name == "detail-close" {
+        state.detail_id = "".clone()
+        return true
+    }
+    if name.starts_with("group:") {
+        state.group = owned(name[6..name.len()])
+        state.view = .Downloads
+        return true
+    }
+    if name == "drawer-toggle" {
+        state.drawer_open = !state.drawer_open
+        return true
+    }
+    if name == "about" {
+        state.message = "Blotrix 0.1.0 — Blood rewrite".clone()
+        state.drawer_open = false
+        return true
+    }
+    if name == "sort-cycle" {
+        if state.sort == "name" { state.sort = "status".clone() }
+        else if state.sort == "status" { state.sort = "progress".clone() }
+        else { state.sort = "name".clone() }
+        return true
+    }
+    if name == "search-open" {
+        state.edit_key = "search".clone()
+        state.edit_value = state.search.clone()
+        return true
+    }
+    if name == "search-clear" {
+        state.search = "".clone()
+        state.edit_key = "".clone()
+        state.edit_value = "".clone()
+        return true
+    }
+    if name == "tracker-open" {
+        state.tracker_editing = true
+        state.tracker_value = "".clone()
+        state.edit_key = "".clone()
+        return true
+    }
+    if name == "tracker-cancel" {
+        state.tracker_editing = false
+        return true
+    }
+    if name == "tracker-submit" {
+        state.pending = Option.Some("tracker-add:${state.tracker_value}")
+        state.tracker_editing = false
+        state.tracker_value = "".clone()
+        return true
+    }
+    if name == "edit-cancel" {
+        state.edit_key = "".clone()
+        state.edit_value = "".clone()
+        return true
+    }
+    if name.starts_with("edit:") {
+        let key = owned(name[5..name.len()])
+        let value = get_setting(state.clone(), key.clone())
+        state.edit_key = key
+        state.edit_value = value
+        return true
+    }
+    if name.starts_with("filter:") {
+        state.filter = owned(name[7..name.len()])
+        state.scroll = 0.0
+        return true
+    }
+    if name.starts_with("act:") {
+        state.pending = Option.Some(owned(name))
+        return true
+    }
+    false
+}
+
+pub fn apply_scroll(mut state: UiState, delta_y: f32) {
+    let next = state.scroll + delta_y
+    state.scroll = std.num.max(0.0, std.num.min(next, 24.0 * 92.0))
+}
+
+pub fn on_key(mut app: bloodui.App, event: bloodui.KeyDownEvent, _: Option<bloodui.FocusId>) -> bool {
+    let key = event.keystroke.key.clone()
+    let ch = event.keystroke.key_char.clone()
+    app.update_global<UiState, bool> { state, _ => apply_key(mut state, key.clone(), ch.clone()) } ?? false
+}
+
+pub fn apply_key(mut state: UiState, key: str, ch: Option<str>) -> bool {
+    if key == "escape" {
+        if state.add_open { state.add_open = false; return true }
+        if state.tracker_editing { state.tracker_editing = false; return true }
+        if state.edit_key.len() > 0 { state.edit_key = "".clone(); state.edit_value = "".clone(); return true }
+        return false
+    }
+    if key == "enter" {
+        if state.add_open {
+            state.pending = Option.Some("add".clone())
+            return true
+        }
+        if state.tracker_editing {
+            state.pending = Option.Some("tracker-add:${state.tracker_value}")
+            state.tracker_editing = false
+            state.tracker_value = "".clone()
+            return true
+        }
+        if state.edit_key.len() > 0 {
+            if state.edit_key == "search" {
+                state.search = state.edit_value.clone()
+                state.edit_key = "".clone()
+                state.edit_value = "".clone()
+                return true
+            }
+            state.pending = Option.Some("set:${state.edit_key}=${state.edit_value}")
+            state.edit_key = "".clone()
+            state.edit_value = "".clone()
+            return true
+        }
+        return false
+    }
+    match ch {
+        .Some(text) => {
+            if state.add_open {
+                state.add_url.push(text.clone())
+                return true
+            }
+            if state.tracker_editing {
+                state.tracker_value.push(text.clone())
+                return true
+            }
+            if state.edit_key.len() > 0 {
+                state.edit_value.push(text)
+                return true
+            }
+            return false
+        }
+        .None => {}
+    }
+    if key == "backspace" {
+        if state.add_open && state.add_url.len() > 0 {
+            state.add_url = drop_last(state.add_url.clone())
+            return true
+        }
+        if state.tracker_editing && state.tracker_value.len() > 0 {
+            state.tracker_value = drop_last(state.tracker_value.clone())
+            return true
+        }
+        if state.edit_key.len() > 0 && state.edit_value.len() > 0 {
+            state.edit_value = drop_last(state.edit_value.clone())
+            return true
+        }
+    }
+    false
+}

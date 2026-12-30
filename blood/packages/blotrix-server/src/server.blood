@@ -1,0 +1,609 @@
+namespace blotrix.server
+
+pub layer App: http.App needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.tasks.Tasks, btorrent.device.Device } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/api/health", 1)?
+        b.add(.Get, "/api/stats", 2)?
+        b.add(.Get, "/api/tasks", 3)?
+        b.add(.Post, "/api/tasks", 4)?
+        b.add(.Post, "/api/tasks/pause-all", 5)?
+        b.add(.Post, "/api/tasks/resume-all", 6)?
+        b.add(.Delete, "/api/tasks/completed", 7)?
+        b.add(.Get, "/api/tasks/{id}", 8)?
+        b.add(.Post, "/api/tasks/{id}/pause", 9)?
+        b.add(.Post, "/api/tasks/{id}/resume", 10)?
+        b.add(.Post, "/api/tasks/{id}/remove", 11)?
+        b.add(.Post, "/api/tasks/{id}/retry", 12)?
+        b.add(.Get, "/api/settings", 13)?
+        b.add(.Patch, "/api/settings", 14)?
+        b.add(.Get, "/api/engine", 15)?
+        b.add(.Post, "/api/engine/restart", 16)?
+        b.add(.Get, "/api/trackers", 17)?
+        b.add(.Post, "/api/trackers", 18)?
+        b.add(.Get, "/api/notifications", 19)?
+        b.add(.Post, "/api/notifications/read", 20)?
+        b.add(.Post, "/rpc", 21)?
+        b.add(.Get, "/api/events", 22)?
+        b.add(.Get, "/favicon.ico", 23)?
+        b.add(.Post, "/api/torrents/create", 24)?
+        b.add(.Get, "/api/legacy", 25)?
+        b.add(.Post, "/api/legacy/import", 26)?
+        b.add(.Get, "/api/media", 27)?
+        b.add(.Post, "/api/media/resolve", 28)?
+        b.add(.Get, "/api/geoip", 29)?
+        b.add(.Post, "/api/geoip/update", 30)?
+        b.add(.Get, "/api/nat", 31)?
+        b.add(.Get, "/api/update", 32)?
+        b.add(.Post, "/api/update/download", 33)?
+        b.add(.Post, "/api/pair/start", 34)?
+        b.add(.Post, "/api/pair/approve", 35)?
+        b.add(.Post, "/api/pair/exchange", 36)?
+        b.add(.Get, "/api/pair/pending", 37)?
+        b.add(.Get, "/api/i18n/{lang}", 40)?
+        b.add(.Get, "/api/desktop", 41)?
+        b.add(.Post, "/api/desktop/autostart", 42)?
+        b.add(.Post, "/api/bridge/pair", 43)?
+        b.add(.Post, "/api/bridge/sniff", 44)?
+        b.add(.Get, "/api/bridge/detected", 45)?
+        b.add(.Post, "/api/bridge/detected/clear", 46)?
+        b.add(.Post, "/api/bridge/poll", 47)?
+        b.add(.Post, "/api/media/mux", 48)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        let route = req.route_id
+        let s = blotrix.core.settings.load()
+        let public_route = route == 0 || route == 23 || route == 34 || route == 36
+        if !public_route {
+            if s.web.token.len() > 0 {
+                let token = req.bearer() ?? ""
+                if token != s.web.token && !blotrix.core.pairing.verify(token.clone()) {
+                    return error_json(401, "UNAUTHORIZED", "Missing or invalid bearer token")
+                }
+            }
+        }
+        let body_text = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+        let id_param = req.param(0) ?? ""
+        match route {
+            0 => {
+                json_response(200, "{\"ok\":true,\"message\":\"Blotrix desktop UI is the native BloodUI app (blotrix-ui); this server exposes the HTTP API.\"}")
+            }
+            23 => http.Response.empty(204),
+            1 => {
+                let alive = blotrix.core.aria2.is_alive(blotrix.core.aria2.engine_for(s))
+                let status = if alive { "ready" } else { "stopped" }
+                json_response(200, "{\"ok\":true,\"version\":\"${VERSION}\",\"engine\":{\"status\":\"$status\"}}")
+            }
+            2 => {
+                sync_quiet(s)
+                let all = try { blotrix.core.db.list_tasks()? } catch { _ => Vec.new<blotrix.core.db.Task>() }
+                let stats = blotrix.core.tasks.stats(s, all)
+                json_response(200, std.json.encode(stats))
+            }
+            3 => {
+                sync_quiet(s)
+                let filter = query_value(req, "status")
+                let search = query_value(req, "search")
+                let all = try { blotrix.core.db.list_tasks()? } catch { _ => Vec.new<blotrix.core.db.Task>() }
+                let filtered = blotrix.core.tasks.filter_tasks(all, filter, search)
+                json_response(200, "{\"tasks\": ${std.json.encode(filtered)}}")
+            }
+            4 => {
+                handle_create_task(s, body_text)
+            }
+            5 => {
+                let ok = blotrix.core.tasks.pause_all(s)
+                if ok { json_response(200, "{\"ok\":true}") } else { error_json(502, "ENGINE_ERROR", "aria2 pauseAll failed") }
+            }
+            6 => {
+                let ok = blotrix.core.tasks.resume_all(s)
+                if ok { json_response(200, "{\"ok\":true}") } else { error_json(502, "ENGINE_ERROR", "aria2 unpauseAll failed") }
+            }
+            7 => {
+                let n = try { blotrix.core.db.clear_completed()? } catch { _ => 0 }
+                json_response(200, "{\"cleared\":$n}")
+            }
+            8 => {
+                sync_quiet(s)
+                match (try { blotrix.core.db.get_task(id_param)? } catch { _ => Option.None<blotrix.core.db.Task> }) {
+                    .Some(task) => {
+                        let files = blotrix.core.tasks.files_of(s, task.id.clone())
+                        json_response(200, "{\"task\": ${std.json.encode(task)}, \"files\": ${std.json.encode(files)}}")
+                    }
+                    .None => error_json(404, "TASK_NOT_FOUND", "Task not found"),
+                }
+            }
+            9 => action_response(s, blotrix.core.tasks.pause_task(s, id_param)),
+            10 => action_response(s, blotrix.core.tasks.resume_task(s, id_param)),
+            11 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => std.json.Value.Null }
+                let del = blotrix.core.util.val_bool(doc, "deleteFiles")
+                match blotrix.core.tasks.remove_task(s, id_param, del) {
+                    .Ok { task } => json_response(200, "{\"removed\":true,\"task\": ${std.json.encode(task)}}"),
+                    .NotFound => error_json(404, "TASK_NOT_FOUND", "Task not found"),
+                    .Invalid { message } => error_json(400, "TASK_INVALID_STATE", message),
+                    .Engine { message } => error_json(502, "ENGINE_ERROR", message),
+                }
+            }
+            12 => action_response(s, blotrix.core.tasks.retry_task(s, id_param)),
+            13 => json_response(200, "{\"settings\": ${blotrix.core.settings.masked_json(s)}, \"restartRequired\": false}"),
+            14 => {
+                let before = s.clone()
+                let result = blotrix.core.settings.apply_patch(mut s, body_text)
+                if !result.ok {
+                    return error_json(400, "SETTINGS_INVALID", result.error)
+                }
+                let _ = blotrix.core.settings.save(s.clone())
+                let _ = blotrix.core.aria2.apply_global_options(s.clone())
+                let changed = blotrix.core.settings.restart_required(before, s)
+                json_response(200, "{\"settings\": ${blotrix.core.settings.masked_json(s)}, \"restartRequired\": ${std.text.show(changed)}}")
+            }
+            15 => {
+                let e = blotrix.core.aria2.engine_for(s)
+                let alive = blotrix.core.aria2.is_alive(e)
+                let version = blotrix.core.aria2.get_version(e) ?? ""
+                let status = if alive { "ready".clone() } else { "stopped".clone() }
+                json_response(200, "{\"status\":\"$status\",\"version\":${blotrix.core.util.json_str(version)},\"rpcPort\":${s.engine.rpcPort}}")
+            }
+            16 => {
+                blotrix.core.aria2.stop_engine(s)
+                let ok = blotrix.core.aria2.ensure_engine(s)
+                if ok {
+                    json_response(200, "{\"status\":\"ready\"}")
+                } else {
+                    error_json(503, "ENGINE_UNAVAILABLE", "aria2 is not installed or failed to start")
+                }
+            }
+            17 => {
+                let list = blotrix.core.trackers.current(s)
+                json_response(200, "{\"trackers\": ${std.json.encode(list)}}")
+            }
+            18 => handle_trackers(mut s, body_text),
+            19 => {
+                let unread = try { blotrix.core.db.unread_count()? } catch { _ => 0 }
+                let list = try { blotrix.core.db.list_notifications(100)? } catch { _ => Vec.new<blotrix.core.db.Notification>() }
+                json_response(200, "{\"notifications\": ${std.json.encode(list)}, \"unread\": $unread}")
+            }
+            20 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => std.json.Value.Null }
+                let all = blotrix.core.util.val_bool(doc.clone(), "all")
+                let id = blotrix.core.util.val_i64(doc, "id")
+                let _ = try { blotrix.core.db.mark_read(all, id)? } catch { _ => () }
+                let unread = try { blotrix.core.db.unread_count()? } catch { _ => 0 }
+                json_response(200, "{\"unread\": $unread}")
+            }
+            21 => handle_rpc(mut s, body_text),
+            22 => {
+                sync_quiet(s)
+                let all = try { blotrix.core.db.list_tasks()? } catch { _ => Vec.new<blotrix.core.db.Task>() }
+                let stats = blotrix.core.tasks.stats(s, all.clone())
+                json_response(200, "{\"tasks\": ${std.json.encode(all)}, \"stats\": ${std.json.encode(stats)}}")
+            }
+            24 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let path = blotrix.core.util.val_str(doc.clone(), "path") ?? ""
+                if path.len() == 0 { return error_json(400, "INVALID_REQUEST", "path is required") }
+                let output = blotrix.core.util.val_str(doc.clone(), "output") ?? "${path}.torrent"
+                let announce = blotrix.core.util.val_str(doc.clone(), "announce") ?? ""
+                let plen = blotrix.core.util.val_u64(doc, "pieceLength")
+                let plen2 = if plen == 0 { 262144u64 } else { plen }
+                let res = blotrix.core.torrent.create(path, output, announce, plen2)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(400, "TORRENT_CREATE_FAILED", res.error) }
+            }
+            25 => json_response(200, std.json.encode(blotrix.core.legacy.detect())),
+            26 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let root = blotrix.core.util.val_str(doc, "root") ?? ""
+                let rep = blotrix.core.legacy.import_root(s, root)
+                if rep.ok { json_response(200, std.json.encode(rep)) } else { error_json(400, "LEGACY_IMPORT_FAILED", rep.error) }
+            }
+            27 => json_response(200, std.json.encode(blotrix.core.media.detect(s))),
+            28 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let url = blotrix.core.util.val_str(doc, "url") ?? ""
+                if url.len() == 0 { return error_json(400, "INVALID_REQUEST", "url is required") }
+                let res = blotrix.core.media.resolve(s, url)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(422, "MEDIA_RESOLVE_FAILED", res.error) }
+            }
+            29 => {
+                let ip = query_value(req, "ip")
+                if ip.len() > 0 {
+                    let info = blotrix.core.geoip.lookup(s, ip)
+                    json_response(200, std.json.encode(info))
+                } else {
+                    json_response(200, std.json.encode(blotrix.core.geoip.status(s)))
+                }
+            }
+            30 => {
+                let res = blotrix.core.geoip.update_database(s)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(502, "GEOIP_UPDATE_FAILED", res.error) }
+            }
+            31 => json_response(200, std.json.encode(blotrix.core.nat.status(s))),
+            32 => {
+                let res = blotrix.core.update.check(s)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(400, "UPDATE_CHECK_FAILED", res.error) }
+            }
+            33 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let url = blotrix.core.util.val_str(doc.clone(), "url") ?? ""
+                let sha = blotrix.core.util.val_str(doc.clone(), "sha256") ?? ""
+                let out_path = blotrix.core.util.val_str(doc, "output") ?? "/tmp/blotrix-update.bin"
+                if url.len() == 0 { return error_json(400, "INVALID_REQUEST", "url is required") }
+                let res = blotrix.core.update.download(url, out_path, sha)
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(502, "UPDATE_DOWNLOAD_FAILED", res.error) }
+            }
+            34 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => std.json.Value.Null }
+                let client = blotrix.core.util.val_str(doc, "client") ?? "client"
+                match blotrix.core.pairing.start(client) {
+                    .Some(r) => json_response(200, std.json.encode(r)),
+                    .None => error_json(500, "PAIR_FAILED", "Could not create pairing code"),
+                }
+            }
+            35 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let code = blotrix.core.util.val_str(doc, "code") ?? ""
+                if blotrix.core.pairing.approve(code.clone()) { json_response(200, "{\"approved\":true}") } else { error_json(404, "PAIR_NOT_FOUND", "Unknown or expired pairing code") }
+            }
+            36 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let code = blotrix.core.util.val_str(doc, "code") ?? ""
+                match blotrix.core.pairing.exchange(code) {
+                    .Some(token) => json_response(200, "{\"token\":${blotrix.core.util.json_str(token)}}"),
+                    .None => error_json(404, "PAIR_NOT_APPROVED", "Pairing code is not approved or has expired"),
+                }
+            }
+            37 => json_response(200, std.json.encode(blotrix.core.pairing.pending())),
+            40 => {
+                let lang = id_param
+                json_response(200, blotrix.core.i18n.all_translations(lang))
+            }
+            43 => {
+                match blotrix.core.bridge.token() {
+                    .Some(token) => json_response(200, "{\"token\":${blotrix.core.util.json_str(token)}}"),
+                    .None => error_json(500, "BRIDGE_ERROR", "Could not create a bridge token"),
+                }
+            }
+            44 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let url = blotrix.core.util.val_str(doc.clone(), "url") ?? ""
+                let title = blotrix.core.util.val_str(doc, "title") ?? ""
+                if url.len() == 0 { return error_json(400, "INVALID_REQUEST", "url is required") }
+                if blotrix.core.bridge.record(url, title) { json_response(200, "{\"ok\":true}") } else { error_json(400, "INVALID_REQUEST", "unsupported URL") }
+            }
+            45 => json_response(200, std.json.encode(blotrix.core.bridge.detected())),
+            46 => {
+                blotrix.core.bridge.clear()
+                json_response(200, "{\"ok\":true}")
+            }
+            48 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let url = blotrix.core.util.val_str(doc.clone(), "url") ?? ""
+                let target = blotrix.core.util.val_str(doc, "output") ?? "muxed.bin"
+                if url.len() == 0 { return error_json(400, "INVALID_REQUEST", "url is required") }
+                let lower = std.text.lower(url.clone())
+                let res = if lower.contains(".mpd") { blotrix.core.dash.mux(url, target) } else { blotrix.core.hls.mux(url, target) }
+                if res.ok { json_response(200, std.json.encode(res)) } else { error_json(422, "MEDIA_MUX_FAILED", res.error) }
+            }
+            47 => {
+                sync_quiet(s)
+                let all = try { blotrix.core.db.list_tasks()? } catch { _ => Vec.new<blotrix.core.db.Task>() }
+                let stats = blotrix.core.tasks.stats(s, all.clone())
+                json_response(200, "{\"tasks\": ${std.json.encode(all)}, \"stats\": ${std.json.encode(stats)}, \"detected\": ${std.json.encode(blotrix.core.bridge.detected())}}")
+            }
+            41 => json_response(200, std.json.encode(blotrix.core.desktop.status())),
+            42 => {
+                let doc = try { std.json.Value.parse(body_text)? } catch { _ => return error_json(400, "INVALID_REQUEST", "Invalid JSON body") }
+                let enabled = blotrix.core.util.val_bool(doc.clone(), "enabled")
+                let binary = blotrix.core.util.val_str(doc, "binary") ?? blotrix.core.desktop.self_binary()
+                if blotrix.core.desktop.set_autostart(enabled, binary) { json_response(200, "{\"ok\":true}") } else { error_json(500, "DESKTOP_ERROR", "Could not update autostart") }
+            }
+            _ => error_json(404, "NOT_FOUND", "Not found"),
+        }
+    }
+}
+
+const VERSION: str = "0.1.0"
+
+fn json_response(status: u16, body: str) -> http.Response {
+    http.Response.text(status, body.clone()).with_content_type("application/json; charset=utf-8")
+}
+
+fn error_json(status: u16, code: str, message: str) -> http.Response {
+    let body = "{\"error\":{\"code\":${blotrix.core.util.json_str(code)},\"message\":${blotrix.core.util.json_str(message)}}}"
+    json_response(status, body)
+}
+
+fn action_response(s: blotrix.core.settings.Settings, outcome: blotrix.core.tasks.ActionOutcome) -> http.Response {
+    match outcome {
+        .Ok { task } => json_response(200, "{\"task\": ${std.json.encode(task)}}"),
+        .NotFound => error_json(404, "TASK_NOT_FOUND", "Task not found"),
+        .Invalid { message } => error_json(409, "TASK_INVALID_STATE", message),
+        .Engine { message } => error_json(502, "ENGINE_ERROR", message),
+    }
+}
+
+fn query_value(req: http.Request, name: str) -> str {
+    let text = std.text.from_utf8_slice(req.query()) ?? ""
+    for pair in text.split("&") {
+        let eq = blotrix.core.util.find_index(pair, "=") ?? pair.len()
+        if pair[0..eq] == name {
+            let raw = if eq < pair.len() { pair[eq + 1..pair.len()] } else { "" }
+            return url_decode(raw)
+        }
+    }
+    "".clone()
+}
+
+fn url_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 37 && i + 2 < s.len() {
+            let hi = hex_val(s.byte(i + 1))
+            let lo = hex_val(s.byte(i + 2))
+            if hi >= 0 && lo >= 0 {
+                out.push_byte((hi * 16 + lo).to_u8())
+                i = i + 3
+                continue
+            }
+        }
+        if c == 43 {
+            out.push_byte(32)
+        } else {
+            out.push_byte(c)
+        }
+        i = i + 1
+    }
+    out.to_str() ?? ""
+}
+
+fn hex_val(c: u8) -> i64 {
+    if c >= 48 && c <= 57 { return (c - 48).to_i64() }
+    if c >= 97 && c <= 102 { return (c - 87).to_i64() }
+    if c >= 65 && c <= 70 { return (c - 55).to_i64() }
+    -1
+}
+
+fn sync_quiet(s: blotrix.core.settings.Settings) needs { sql.Db, http.Client, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let _ = blotrix.core.tasks.sync_tasks(s)
+}
+
+fn string_array(v: std.json.Value) -> Vec<str> {
+    let out = Vec.new<str>()
+    let n = blotrix.core.util.val_len(v.clone())
+    let i: u64 = 0
+    while i < n {
+        match blotrix.core.util.val_at(v.clone(), i) {
+            .Some(x) => match x.as_str() {
+                .Some(sv) => out.push(sv),
+                .None => {}
+            },
+            .None => {}
+        }
+        i = i + 1
+    }
+    out
+}
+
+fn handle_create_task(s: blotrix.core.settings.Settings, body: str) -> http.Response needs { sql.Db, http.Client, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let doc = try { std.json.Value.parse(body)? } catch { _ => return error_json(400, "TASK_SOURCE_INVALID", "Invalid JSON body") }
+    if !doc.is_object() {
+        return error_json(400, "TASK_SOURCE_INVALID", "Body must be a JSON object")
+    }
+    let uris = Vec.new<str>()
+    match blotrix.core.util.val_get(doc.clone(), "uris") {
+        .Some(v) => {
+            if v.is_array() {
+                let arr = string_array(v)
+                for u in move arr { uris.push(move u) }
+            }
+        }
+        .None => {}
+    }
+    match blotrix.core.util.val_str(doc.clone(), "urls") {
+        .Some(text) => { let list = blotrix.core.util.parse_urls(text); for u in move list { uris.push(move u) } }
+        .None => {}
+    }
+    match blotrix.core.util.val_str(doc.clone(), "url") {
+        .Some(text) => { let list = blotrix.core.util.parse_urls(text); for u in move list { uris.push(move u) } }
+        .None => {}
+    }
+    let req = blotrix.core.tasks.CreateRequest {
+        uris,
+        dir: blotrix.core.util.val_str(doc.clone(), "dir") ?? "",
+        paused: blotrix.core.util.val_bool(doc.clone(), "paused"),
+        referer: blotrix.core.util.val_str(doc.clone(), "referer") ?? "",
+        user_agent: blotrix.core.util.val_str(doc.clone(), "userAgent") ?? "",
+        headers: blotrix.core.util.val_str(doc.clone(), "headers") ?? "",
+        download_limit: blotrix.core.util.val_u64(doc.clone(), "downloadLimit"),
+        upload_limit: blotrix.core.util.val_u64(doc.clone(), "uploadLimit"),
+        torrent_b64: blotrix.core.util.val_str(doc, "torrent") ?? "",
+    }
+    match blotrix.core.tasks.create_task(s, req) {
+        .Ok { task } => json_response(201, "{\"task\": ${std.json.encode(task)}}"),
+        .Invalid { message } => error_json(400, "TASK_SOURCE_INVALID", message),
+        .Engine { message } => error_json(503, "ENGINE_UNAVAILABLE", message),
+    }
+}
+
+fn handle_trackers(mut s: blotrix.core.settings.Settings, body: str) -> http.Response needs { sql.Db, http.Client, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let doc = try { std.json.Value.parse(body)? } catch { _ => return error_json(400, "SETTINGS_INVALID", "Invalid JSON body") }
+    if blotrix.core.util.val_bool(doc.clone(), "update") {
+        match blotrix.core.trackers.update_from_network(mut s) {
+            .Some(updated) => {
+                blotrix.core.trackers.apply(updated.clone())
+                return json_response(200, "{\"trackers\": ${std.json.encode(blotrix.core.trackers.current(updated))}}")
+            }
+            .None => return error_json(502, "ENGINE_ERROR", "Could not download a tracker list"),
+        }
+    }
+    match blotrix.core.util.val_str(doc.clone(), "add") {
+        .Some(url) => {
+            let updated = blotrix.core.trackers.add_tracker(mut s, url)
+            blotrix.core.trackers.apply(updated.clone())
+            return json_response(200, "{\"trackers\": ${std.json.encode(blotrix.core.trackers.current(updated))}}")
+        }
+        .None => {}
+    }
+    match blotrix.core.util.val_str(doc.clone(), "remove") {
+        .Some(url) => {
+            let updated = blotrix.core.trackers.remove_tracker(mut s, url)
+            blotrix.core.trackers.apply(updated.clone())
+            return json_response(200, "{\"trackers\": ${std.json.encode(blotrix.core.trackers.current(updated))}}")
+        }
+        .None => {}
+    }
+    match blotrix.core.util.val_get(doc.clone(), "trackers") {
+        .Some(v) => {
+            let list = string_array(v)
+            let updated = blotrix.core.trackers.save_list(mut s, list)
+            blotrix.core.trackers.apply(updated.clone())
+            return json_response(200, "{\"trackers\": ${std.json.encode(blotrix.core.trackers.current(updated))}}")
+        }
+        .None => {}
+    }
+    match blotrix.core.util.val_str(doc, "url") {
+        .Some(url) => {
+            let req = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 15_000, ..http.ClientTimeout.default() })
+            let resp = try { http.Client.execute(req)? } catch { _ => return error_json(502, "ENGINE_ERROR", "Tracker URL could not be fetched") }
+            let text = try { resp.text()? } catch { _ => return error_json(502, "ENGINE_ERROR", "Tracker URL could not be read") }
+            let list = blotrix.core.trackers.parse_list(text)
+            let updated = blotrix.core.trackers.save_list(mut s, list)
+            blotrix.core.trackers.apply(updated.clone())
+            json_response(200, "{\"trackers\": ${std.json.encode(blotrix.core.trackers.current(updated))}}")
+        }
+        .None => error_json(400, "SETTINGS_INVALID", "Provide trackers, add, remove, url or update"),
+    }
+}
+
+fn rpc_result(id_text: str, result_json: str) -> http.Response {
+    json_response(200, "{\"jsonrpc\":\"2.0\",\"id\":$id_text,\"result\":$result_json}")
+}
+
+fn rpc_error(id_text: str, code: i64, message: str) -> http.Response {
+    json_response(200, "{\"jsonrpc\":\"2.0\",\"id\":$id_text,\"error\":{\"code\":$code,\"message\":${blotrix.core.util.json_str(message)}}}")
+}
+
+fn rpc_param(params: std.json.Value, idx: u64) -> std.json.Value {
+    match blotrix.core.util.val_at(params, idx) {
+        .Some(v) => v,
+        .None => std.json.Value.Null,
+    }
+}
+
+fn handle_rpc(mut s: blotrix.core.settings.Settings, body: str) -> http.Response needs { sql.Db, http.Client, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let doc = try { std.json.Value.parse(body)? } catch { _ => return rpc_error("null", -32700, "Parse error") }
+    let id_text = match blotrix.core.util.val_get(doc.clone(), "id") {
+        .Some(v) => v.encode(),
+        .None => "null".clone(),
+    }
+    let method = blotrix.core.util.val_str(doc.clone(), "method") ?? ""
+    let params = match blotrix.core.util.val_get(doc, "params") {
+        .Some(v) => v,
+        .None => std.json.Value.parse("[]") ?? std.json.Value.Null,
+    }
+    match method {
+        "query:listTasks" => {
+            sync_quiet(s)
+            let all = try { blotrix.core.db.list_tasks()? } catch { _ => Vec.new<blotrix.core.db.Task>() }
+            rpc_result(id_text, std.json.encode(all))
+        }
+        "query:getTask" => {
+            let id = match rpc_param(params.clone(), 0).as_str() { .Some(v) => v, .None => return rpc_error(id_text, -32602, "Missing task id") }
+            match (try { blotrix.core.db.get_task(id)? } catch { _ => Option.None<blotrix.core.db.Task> }) {
+                .Some(task) => rpc_result(id_text, std.json.encode(task)),
+                .None => rpc_error(id_text, -32000, "Task not found"),
+            }
+        }
+        "query:getStats" => {
+            sync_quiet(s)
+            let all = try { blotrix.core.db.list_tasks()? } catch { _ => Vec.new<blotrix.core.db.Task>() }
+            rpc_result(id_text, std.json.encode(blotrix.core.tasks.stats(s, all)))
+        }
+        "query:getEngineStatus" => {
+            let e = blotrix.core.aria2.engine_for(s)
+            let alive = blotrix.core.aria2.is_alive(e)
+            let version = blotrix.core.aria2.get_version(e) ?? ""
+            let status = if alive { "ready" } else { "stopped" }
+            rpc_result(id_text, "{\"status\":\"$status\",\"version\":${blotrix.core.util.json_str(version)},\"rpcPort\":${s.engine.rpcPort}}")
+        }
+        "query:getSettings" => rpc_result(id_text, blotrix.core.settings.masked_json(s)),
+        "command:createTask" => {
+            let param = rpc_param(params, 0)
+            let req = blotrix.core.tasks.CreateRequest {
+                uris: string_array(blotrix.core.util.val_get(param.clone(), "uris").unwrap_or(std.json.Value.Null)),
+                dir: blotrix.core.util.val_str(param.clone(), "dir") ?? "",
+                paused: blotrix.core.util.val_bool(param.clone(), "paused"),
+                referer: "".clone(),
+                user_agent: "".clone(),
+                headers: "".clone(),
+                download_limit: 0,
+                upload_limit: 0,
+                torrent_b64: "".clone(),
+            }
+            match blotrix.core.tasks.create_task(s, req) {
+                .Ok { task } => rpc_result(id_text, std.json.encode(task)),
+                .Invalid { message } => rpc_error(id_text, -32000, message),
+                .Engine { message } => rpc_error(id_text, -32000, message),
+            }
+        }
+        "command:pauseTask" => {
+            let id = match rpc_param(params, 0).as_str() { .Some(v) => v, .None => return rpc_error(id_text, -32602, "Missing task id") }
+            match blotrix.core.tasks.pause_task(s, id) {
+                .Ok { task } => rpc_result(id_text, std.json.encode(task)),
+                .NotFound => rpc_error(id_text, -32000, "Task not found"),
+                .Invalid { message } => rpc_error(id_text, -32000, message),
+                .Engine { message } => rpc_error(id_text, -32000, message),
+            }
+        }
+        "command:resumeTask" => {
+            let id = match rpc_param(params, 0).as_str() { .Some(v) => v, .None => return rpc_error(id_text, -32602, "Missing task id") }
+            match blotrix.core.tasks.resume_task(s, id) {
+                .Ok { task } => rpc_result(id_text, std.json.encode(task)),
+                .NotFound => rpc_error(id_text, -32000, "Task not found"),
+                .Invalid { message } => rpc_error(id_text, -32000, message),
+                .Engine { message } => rpc_error(id_text, -32000, message),
+            }
+        }
+        "command:removeTask" => {
+            let id = match rpc_param(params.clone(), 0).as_str() { .Some(v) => v, .None => return rpc_error(id_text, -32602, "Missing task id") }
+            let del = blotrix.core.util.val_bool(rpc_param(params, 1), "deleteFiles")
+            match blotrix.core.tasks.remove_task(s, id, del) {
+                .Ok { task } => rpc_result(id_text, "{\"removed\":true,\"task\": ${std.json.encode(task)}}"),
+                .NotFound => rpc_error(id_text, -32000, "Task not found"),
+                .Invalid { message } => rpc_error(id_text, -32000, message),
+                .Engine { message } => rpc_error(id_text, -32000, message),
+            }
+        }
+        "command:pauseAllTasks" => {
+            let ok = blotrix.core.tasks.pause_all(s)
+            rpc_result(id_text, "{\"ok\":${std.text.show(ok)}}")
+        }
+        "command:resumeAllTasks" => {
+            let ok = blotrix.core.tasks.resume_all(s)
+            rpc_result(id_text, "{\"ok\":${std.text.show(ok)}}")
+        }
+        "command:clearCompleted" => {
+            let n = try { blotrix.core.db.clear_completed()? } catch { _ => 0 }
+            rpc_result(id_text, "{\"cleared\":$n}")
+        }
+        "command:updateSettings" => {
+            let raw = rpc_param(params, 0).encode()
+            let result = blotrix.core.settings.apply_patch(mut s, raw)
+            if !result.ok {
+                return rpc_error(id_text, -32000, result.error)
+            }
+            let updated = s.clone()
+            let _ = blotrix.core.settings.save(updated.clone())
+            let _ = blotrix.core.aria2.apply_global_options(updated.clone())
+            rpc_result(id_text, "{\"settings\": ${blotrix.core.settings.masked_json(updated)}}")
+        }
+        _ => rpc_error(id_text, -32601, "Method not found: $method"),
+    }
+}

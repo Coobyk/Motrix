@@ -1,0 +1,177 @@
+namespace blotrix.core.tests
+
+test "uri validation accepts supported schemes and rejects others" {
+    assert blotrix.core.util.valid_uri("https://example.com/file.iso")
+    assert blotrix.core.util.valid_uri("http://example.com/a")
+    assert blotrix.core.util.valid_uri("ftp://example.com/a")
+    assert blotrix.core.util.valid_uri("magnet:?xt=urn:btih:abcdef")
+    assert blotrix.core.util.valid_uri("metalink:https://example.com/x.meta4")
+    assert !blotrix.core.util.valid_uri("file:///etc/passwd")
+    assert !blotrix.core.util.valid_uri("javascript:alert(1)")
+    assert !blotrix.core.util.valid_uri("")
+    assert !blotrix.core.util.valid_uri("not a url")
+}
+
+test "multiline input splits urls and skips comments" {
+    let urls = blotrix.core.util.parse_urls("# comment\nhttps://a.test/1\n  https://b.test/2 https://c.test/3\r\n")
+    assert urls.len() == 3
+    assert (urls.get_view(0) ?? "") == "https://a.test/1"
+    assert (urls.get_view(1) ?? "") == "https://b.test/2"
+    assert (urls.get_view(2) ?? "") == "https://c.test/3"
+    assert blotrix.core.util.parse_urls("\n \n").len() == 0
+}
+
+test "byte and eta formatting matches blotrix conventions" {
+    assert blotrix.core.util.format_bytes(0) == "0 B"
+    assert blotrix.core.util.format_bytes(1023) == "1023 B"
+    assert blotrix.core.util.format_bytes(1024) == "1.0 KiB"
+    assert blotrix.core.util.format_bytes(2097152) == "2.0 MiB"
+    assert blotrix.core.util.format_eta(0) == "—"
+    assert blotrix.core.util.format_eta(45) == "45s"
+    assert blotrix.core.util.format_eta(125) == "2m 5s"
+    assert blotrix.core.util.format_eta(3725) == "1h 2m"
+    assert blotrix.core.util.format_speed(0) == "0 B/s"
+    assert blotrix.core.util.format_speed(1024) == "1.0 KiB/s"
+}
+
+test "last_index finds the final occurrence" {
+    assert blotrix.core.util.last_index("a/b/c.bin", "/") is .Some(3)
+    assert blotrix.core.util.last_index("abc", "/") is .None
+    assert blotrix.core.util.find_index("abc", "b") is .Some(1)
+}
+
+test "settings defaults and patch semantics" {
+    let s = blotrix.core.settings.Settings {}
+    assert s.engine.rpcPort == 16800
+    assert s.engine.maxConcurrentDownloads == 10
+    assert s.engine.userAgent == "Blotrix/2.7.2 (Blood)"
+    let before = s.clone()
+    let r = blotrix.core.settings.apply_patch(mut s, "{\"engine\":{\"maxConcurrentDownloads\":4,\"seedRatio\":0.5},\"app\":{\"theme\":\"dark\"}}")
+    assert r.ok
+    assert s.engine.maxConcurrentDownloads == 4
+    assert s.engine.seedRatio == 0.5
+    assert s.app.theme == "dark"
+    assert !blotrix.core.settings.restart_required(before, s)
+}
+
+test "settings patch rejects invalid and unknown keys" {
+    let s = blotrix.core.settings.Settings {}
+    let r1 = blotrix.core.settings.apply_patch(mut s, "{\"engine\":{\"rpcPort\":80}}")
+    assert !r1.ok
+    assert r1.error.contains("rpcPort")
+    let r2 = blotrix.core.settings.apply_patch(mut s, "{\"engine\":{\"notAKey\":1}}")
+    assert !r2.ok
+    assert r2.error.contains("Unknown setting")
+    let r3 = blotrix.core.settings.apply_patch(mut s, "not json")
+    assert !r3.ok
+    let r4 = blotrix.core.settings.apply_patch(mut s, "{\"app\":{\"theme\":\"neon\"}}")
+    assert !r4.ok
+}
+
+test "settings patch flags engine restart changes" {
+    let s = blotrix.core.settings.Settings {}
+    let before = s.clone()
+    let r = blotrix.core.settings.apply_patch(mut s, "{\"engine\":{\"rpcPort\":17000}}")
+    assert r.ok
+    assert r.restart_required
+    assert blotrix.core.settings.restart_required(before, s)
+}
+
+test "dotted key set and get" {
+    let s = blotrix.core.settings.Settings {}
+    let r = blotrix.core.settings.set_key(mut s, "engine.maxConcurrentDownloads".clone(), "7".clone())
+    assert r is .Ok
+    assert blotrix.core.settings.get_key(s, "engine.maxConcurrentDownloads".clone()) is .Some(_)
+    match blotrix.core.settings.get_key(s, "engine.maxConcurrentDownloads".clone()) {
+        .Some(v) => assert v == "7",
+        .None => assert false,
+    }
+    let bad = blotrix.core.settings.set_key(mut s, "engine.rpcPort".clone(), "5".clone())
+    assert !(bad is .Ok)
+    let unknown = blotrix.core.settings.set_key(mut s, "nope.key".clone(), "1".clone())
+    assert !(unknown is .Ok)
+}
+
+test "secret is masked in settings json" {
+    let s = blotrix.core.settings.Settings {}
+    s.engine.rpcSecret = "supersecret".clone()
+    let text = blotrix.core.settings.masked_json(s)
+    assert !text.contains("supersecret")
+    assert text.contains("••••••••")
+}
+
+test "database task lifecycle" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        blotrix.core.db.init()?
+        let t = blotrix.core.db.Task {
+            id: "a1b2c3d4e5f60718".clone(),
+            gid: "a1b2c3d4e5f60718".clone(),
+            name: "ubuntu.iso".clone(),
+            kind: "http".clone(),
+            status: "queued".clone(),
+            progress: 0.0,
+            totalBytes: 0,
+            downloadedBytes: 0,
+            downloadSpeed: 0,
+            uploadSpeed: 0,
+            etaSeconds: 0,
+            saveDir: "/tmp".clone(),
+            uris: ["https://example.com/ubuntu.iso".clone()],
+            options: blotrix.core.db.TaskOptions {},
+            fileCount: 0,
+            connections: 0,
+            seeds: 0,
+            infoHash: .None,
+            errorMessage: .None,
+            errorCode: .None,
+            createdAt: 1,
+            updatedAt: 1,
+            finishedAt: .None,
+        }
+        blotrix.core.db.save_task(t)?
+        assert blotrix.core.db.list_tasks()?.len() == 1
+        let got = blotrix.core.db.get_task("a1b2c3d4e5f60718".clone())?
+        assert got is .Some(_)
+        let updated = blotrix.core.db.Task { status: "completed".clone(), progress: 100.0, totalBytes: 1024, downloadedBytes: 1024, finishedAt: .Some(2), ..t.clone() }
+        blotrix.core.db.save_task(updated)?
+        let after = blotrix.core.db.get_task("a1b2c3d4e5f60718".clone())?
+        match after {
+            .Some(task) => {
+                assert task.status == "completed"
+                assert task.totalBytes == 1024
+                assert task.finishedAt is .Some(_)
+            }
+            .None => assert false,
+        }
+        assert blotrix.core.db.clear_completed()? == 1
+        assert blotrix.core.db.list_tasks()?.len() == 0
+    }
+}
+
+test "database notifications and kv" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        blotrix.core.db.init()?
+        blotrix.core.db.kv_set("k".clone(), "v".clone())?
+        assert blotrix.core.db.kv_get("k".clone())? is .Some(_)
+        blotrix.core.db.add_notification("completed".clone(), "Download complete".clone(), "saved".clone(), Option.Some("x".clone()), 100)?
+        assert blotrix.core.db.unread_count()? == 1
+        assert blotrix.core.db.list_notifications(10)?.len() == 1
+        blotrix.core.db.mark_read(true, 0)?
+        assert blotrix.core.db.unread_count()? == 0
+    }
+}
+
+test "tracker list parsing filters and dedupes" {
+    let list = blotrix.core.trackers.parse_list("udp://tracker.example:80/announce\nhttp://t2.example/announce\nudp://tracker.example:80/announce\n# comment\nnot-a-tracker")
+    assert list.len() == 2
+    assert (list.get_view(0) ?? "") == "udp://tracker.example:80/announce"
+}
+
+test "task request validation" {
+    let bad = blotrix.core.tasks.CreateRequest { uris: ["file:///etc/hosts".clone()], dir: "".clone(), paused: false, referer: "".clone(), user_agent: "".clone(), headers: "".clone(), download_limit: 0, upload_limit: 0, torrent_b64: "".clone() }
+    assert blotrix.core.tasks.valid_request(bad) is .Some(_)
+    let empty = blotrix.core.tasks.CreateRequest { uris: Vec.new<str>(), dir: "".clone(), paused: false, referer: "".clone(), user_agent: "".clone(), headers: "".clone(), download_limit: 0, upload_limit: 0, torrent_b64: "".clone() }
+    assert blotrix.core.tasks.valid_request(empty) is .Some(_)
+    let ok = blotrix.core.tasks.CreateRequest { uris: ["https://example.com/a.iso".clone()], dir: "".clone(), paused: false, referer: "".clone(), user_agent: "".clone(), headers: "".clone(), download_limit: 0, upload_limit: 0, torrent_b64: "".clone() }
+    assert blotrix.core.tasks.valid_request(ok) is .None
+}

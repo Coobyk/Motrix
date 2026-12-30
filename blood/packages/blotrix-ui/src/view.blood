@@ -1,0 +1,635 @@
+namespace blotrix.ui.view
+
+pub struct Palette {
+    pub bg: bloodui.Rgba,
+    pub panel: bloodui.Rgba,
+    pub panel2: bloodui.Rgba,
+    pub rail: bloodui.Rgba,
+    pub text: bloodui.Rgba,
+    pub muted: bloodui.Rgba,
+    pub accent: bloodui.Rgba,
+    pub accent_fg: bloodui.Rgba,
+    pub border: bloodui.Rgba,
+    pub ok: bloodui.Rgba,
+    pub warn: bloodui.Rgba,
+    pub err: bloodui.Rgba,
+    pub pill: bloodui.Rgba,
+    pub overlay: bloodui.Rgba,
+}
+
+pub fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette {
+            bg: bloodui.rgb(0x121212),
+            panel: bloodui.rgb(0x191919),
+            panel2: bloodui.rgb(0x1f1f1f),
+            rail: bloodui.rgb(0x111111),
+            text: bloodui.rgb(0xededed),
+            muted: bloodui.rgb(0x9c9c9c),
+            accent: bloodui.rgb(0xf87171),
+            accent_fg: bloodui.rgb(0x111111),
+            border: bloodui.rgb(0x282828),
+            ok: bloodui.rgb(0x7fd4a8),
+            warn: bloodui.rgb(0xe8b974),
+            err: bloodui.rgb(0xf28b9c),
+            pill: bloodui.rgb(0x252525),
+            overlay: bloodui.rgba(0x000000a6),
+        }
+    } else {
+        Palette {
+            bg: bloodui.rgb(0xf7f7f5),
+            panel: bloodui.rgb(0xffffff),
+            panel2: bloodui.rgb(0xf1f1ef),
+            rail: bloodui.rgb(0xf7f7f5),
+            text: bloodui.rgb(0x1f1f1e),
+            muted: bloodui.rgb(0x656461),
+            accent: bloodui.rgb(0xdc2626),
+            accent_fg: bloodui.rgb(0xffffff),
+            border: bloodui.rgb(0xe8e8e5),
+            ok: bloodui.rgb(0x216a4c),
+            warn: bloodui.rgb(0x8a5812),
+            err: bloodui.rgb(0xb4233c),
+            pill: bloodui.rgb(0xf1f1ef),
+            overlay: bloodui.rgba(0x00000055),
+        }
+    }
+}
+
+fn icon(key: str, size: f32, color: bloodui.Rgba) -> bloodui.Svg {
+    bloodui.Svg.new(key.clone(), bloodui.size(bloodui.px(size), bloodui.px(size))).tint(color)
+}
+
+fn icon_btn(key: str, id: str, p: Palette) -> bloodui.Div {
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).w(.Px(32.0)).h(.Px(32.0))
+        .cursor_pointer().flex_row().items_center().justify_center()
+        .bg(p.pill).child(icon(key, 15.0, p.text))
+}
+
+fn card_action(key: str, id: str, p: Palette, strong: bool) -> bloodui.Div {
+    let col = if strong { p.text } else { p.muted }
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).w(.Px(28.0)).h(.Px(28.0))
+        .cursor_pointer().flex_row().items_center().justify_center()
+        .child(icon(key, 14.0, col))
+}
+
+fn group_item(state: blotrix.ui.state.UiState, group: str, icon_key: str, label: str, p: Palette) -> bloodui.Div {
+    let active = (state.view == .Downloads || state.view == .Dashboard) && state.group == group
+    let base = bloodui.div().id(bloodui.ElementId.new("group:${group}".clone())).w_full()
+        .px(10.0).py(7.0).cursor_pointer().flex_row().items_center().gap(10.0)
+    let base = if active { base.bg(p.pill) } else { base }
+    base.child(icon(icon_key, 15.0, if active { p.text } else { p.muted }))
+        .child(t(label, 13.0, if active { p.text } else { p.muted }))
+}
+
+fn group_tasks(state: blotrix.ui.state.UiState) -> Vec<blotrix.core.db.Task> {
+    let out = Vec.new<blotrix.core.db.Task>()
+    for task in state.tasks.clone() {
+        let keep = if state.group == "waiting" { task.status == "paused" }
+            else if state.group == "stopped" { task.status == "completed" || task.status == "error" }
+            else { task.status == "downloading" || task.status == "queued" || task.status == "seeding" || task.status == "fetching_metadata" }
+        if keep { out.push(task.clone()) }
+    }
+    out
+}
+
+fn group_title(state: blotrix.ui.state.UiState) -> str {
+    if state.group == "waiting" { return "Waiting".clone() }
+    if state.group == "stopped" { return "Stopped".clone() }
+    "Downloading".clone()
+}
+
+fn sidebar_label(text: str, p: Palette) -> bloodui.Div {
+    bloodui.div().px(10.0).pt(16.0).pb(4.0).child(t(text, 11.0, p.muted))
+}
+
+fn sidebar(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let s = state.stats.clone() ?? blotrix.core.tasks.Stats {
+        active: 0, waiting: 0, stopped: 0, downloadSpeed: 0, uploadSpeed: 0,
+        totalDownloaded: 0, totalUploaded: 0, downloading: 0, seeding: 0,
+        completed: 0, error: 0, paused: 0, queued: 0, taskCount: 0,
+    }
+    bloodui.div().flex_col().w(.Px(228.0)).h_full().px(10.0).py(14.0).bg(p.rail)
+        .child(bloodui.div().flex_row().items_center().gap(8.0).px(6.0).pb(14.0)
+            .child(bloodui.div().w(.Px(26.0)).h(.Px(26.0)).bg(p.text)
+                .flex_row().items_center().justify_center()
+                .child(bloodui.text("B".clone()).font_size(bloodui.px(14.0)).text_color(p.bg)
+                    .w(.Px(14.0)).font(bloodui.Font { family: "Geist".clone(), weight: .Semibold })))
+            .child(t_semi("Blotrix", 14.0, p.text)))
+        .child(bloodui.div().id(bloodui.ElementId.new("open-add".clone())).w_full()
+            .px(10.0).py(8.0).bg(p.accent).cursor_pointer()
+            .flex_row().items_center().gap(8.0)
+            .child(icon("icon.plus".clone(), 14.0, p.accent_fg))
+            .child(t_med("New download", 13.0, p.accent_fg)))
+        .child(sidebar_label("Tasks".clone(), p))
+        .child(group_item(state.clone(), "downloading".clone(), "icon.download".clone(), "Downloading", p))
+        .child(group_item(state.clone(), "waiting".clone(), "icon.clock".clone(), "Waiting", p))
+        .child(group_item(state.clone(), "stopped".clone(), "icon.check".clone(), "Stopped", p))
+        .child(bloodui.div().h(.Px(1.0)).w_full().bg(p.border).my(10.0))
+        .child(nav_item("icon.globe".clone(), "Trackers".clone(), "nav:trackers".clone(), state.view == .Trackers, p, 0))
+        .child(nav_item("icon.bell".clone(), "Notifications".clone(), "nav:notifications".clone(), state.view == .Notifications, p, state.unread))
+        .child(nav_item("icon.settings".clone(), "Settings".clone(), "nav:settings".clone(), state.view == .Settings, p, 0))
+        .child(bloodui.div().flex_1())
+        .child(bloodui.div().flex_col().gap(6.0).px(8.0).py(8.0)
+            .child(sparkline(state.down_history.clone(), 26.0, p.accent, p))
+            .child(sparkline(state.up_history.clone(), 12.0, p.muted, p))
+            .child(bloodui.div().flex_row().items_center().gap(8.0)
+                .child(tm("${blotrix.core.util.format_speed(s.downloadSpeed.to_i64())} ↓", 11.0, p.text))
+                .child(tm("${blotrix.core.util.format_speed(s.uploadSpeed.to_i64())} ↑", 11.0, p.muted))))
+        .child(bloodui.div().id(bloodui.ElementId.new("about".clone())).px(10.0).py(6.0)
+            .cursor_pointer().child(t("About", 12.0, p.muted)))
+}
+
+fn sparkline(samples: Vec<u64>, height: f32, color: bloodui.Rgba, p: Palette) -> bloodui.Div {
+    let count = 44u64
+    let max: u64 = 1
+    for v in samples.clone() { if v > max { max = v } }
+    let bars = bloodui.div().flex_row().items_end().h(.Px(height)).w_full()
+    let start = if samples.len() > count { samples.len() - count } else { 0 }
+    let lead = count - (samples.len() - start)
+    let i = 0u64
+    while i < lead {
+        bars = bars.child(bloodui.div().w(.Px(4.0)).h(.Px(1.0)).bg(p.pill))
+        i = i + 1
+    }
+    let j = start
+    while j < samples.len() {
+        let v = samples[j]
+        let frac = v.to_f32() / max.to_f32()
+        let h = 1.0 + frac * (height - 1.0)
+        bars = bars.child(bloodui.div().w(.Px(4.0)).h(.Px(h)).bg(color))
+        j = j + 1
+    }
+    bars
+}
+
+fn task_card(task: blotrix.core.db.Task, lang: str, p: Palette) -> bloodui.Div {
+    let active = task.status == "downloading" || task.status == "queued" || task.status == "seeding"
+    let act_icon = if active { "icon.pause".clone() }
+        else if task.status == "paused" { "icon.play".clone() }
+        else if task.status == "error" { "icon.refresh".clone() }
+        else { "".clone() }
+    let act_id = if active { "act:pause:${task.id}" }
+        else if task.status == "paused" { "act:resume:${task.id}" }
+        else if task.status == "error" { "act:retry:${task.id}" }
+        else { "".clone() }
+    let actions = bloodui.div().flex_row().items_center().gap(2.0)
+    if act_id.len() > 0 {
+        actions = actions.child(card_action(act_icon, act_id, p, true))
+    }
+    let actions = actions
+        .child(card_action("icon.x".clone(), "act:remove:${task.id}".clone(), p, false))
+        .child(card_action("icon.folder".clone(), "act:open:${task.id}".clone(), p, false))
+        .child(card_action("icon.info".clone(), "act:detail:${task.id}".clone(), p, false))
+    let left = "${blotrix.core.util.format_bytes(task.downloadedBytes.to_i64())} / ${blotrix.core.util.format_bytes(task.totalBytes.to_i64())}"
+    let right = if active {
+        "${blotrix.core.util.format_speed(task.downloadSpeed.to_i64())} · Remaining ${blotrix.core.util.format_eta(task.etaSeconds.to_i64())}".clone()
+    } else {
+        status_label(lang.clone(), task.status.clone())
+    }
+    bloodui.div().flex_col().gap(10.0).p(14.0).bg(p.panel)
+        .border_color(p.border).border_1()
+        .child(bloodui.div().flex_row().items_center().gap(8.0)
+            .child(t_med(task.name.clone(), 14.0, p.text).flex_1())
+            .child(actions))
+        .child(progress_bar(task.progress.to_f32(), p))
+        .child(bloodui.div().flex_row().items_center()
+            .child(tm(left, 11.5, p.muted))
+            .child(bloodui.div().flex_1())
+            .child(tm(right, 11.5, p.muted)))
+}
+
+fn tasks_view(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let list = group_tasks(state.clone())
+    let head = bloodui.div().flex_row().items_center().gap(8.0).pb(12.0)
+        .child(t_med(group_title(state.clone()), 22.0, p.text))
+        .child(bloodui.div().flex_1())
+        .child(icon_btn("icon.refresh".clone(), "refresh".clone(), p))
+        .child(icon_btn("icon.play".clone(), "act:resume-all".clone(), p))
+        .child(icon_btn("icon.pause".clone(), "act:pause-all".clone(), p))
+    let mut_list = bloodui.div().flex_col().gap(10.0).pt(16.0)
+    for task in list.clone() {
+        mut_list = mut_list.child(task_card(task, state.lang.clone(), p))
+    }
+    let body = if list.len() == 0 {
+        bloodui.div().flex_col().flex_1().items_center().justify_center().gap(6.0)
+            .child(t(if state.group == "stopped" { "No stopped tasks" } else if state.group == "waiting" { "No waiting tasks" } else { "No downloading tasks" }, 13.0, p.muted))
+    } else {
+        mut_list
+    }
+    bloodui.div().flex_col().flex_1().child(head).child(bloodui.div().h(.Px(1.0)).w_full().bg(p.border)).child(body)
+}
+
+fn tr(state: blotrix.ui.state.UiState, key: str) -> str {
+    blotrix.core.i18n.t(state.lang.clone(), key.clone())
+}
+
+fn tr_lang(lang: str, key: str) -> str {
+    blotrix.core.i18n.t(lang.clone(), key.clone())
+}
+
+fn status_label(lang: str, status: str) -> str {
+    if status == "downloading" { return tr_lang(lang.clone(), "status.downloading".clone()) }
+    if status == "seeding" { return tr_lang(lang.clone(), "status.seeding".clone()) }
+    if status == "paused" { return tr_lang(lang.clone(), "status.paused".clone()) }
+    if status == "completed" { return tr_lang(lang.clone(), "status.completed".clone()) }
+    if status == "error" { return tr_lang(lang.clone(), "status.error".clone()) }
+    if status == "queued" { return tr_lang(lang.clone(), "status.queued".clone()) }
+    blotrix.ui.state.owned(status)
+}
+
+fn t(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text("${s}  ").font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist".clone() })
+}
+
+fn t_med(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text("${s}  ").font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist".clone(), weight: .Medium })
+}
+
+fn t_semi(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text("${s}  ").font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist".clone(), weight: .Semibold })
+}
+
+fn tm(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text("${s}  ").font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist Mono".clone() })
+}
+
+fn tc(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text(" ${s} ").font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist".clone() })
+}
+
+fn tc_med(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text(" ${s} ").font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist".clone(), weight: .Medium })
+}
+
+fn tmc(s: str, size: f32, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text(" ${s} ").font_size(bloodui.px(size)).text_color(color)
+        .font(bloodui.Font { family: "Geist Mono".clone() })
+}
+
+fn btn(label: str, id: str, p: Palette, primary: bool) -> bloodui.Div {
+    let bg = if primary { p.accent } else { p.pill }
+    let fg = if primary { p.accent_fg } else { p.text }
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).px(10.0).py(6.0)
+        .cursor_pointer().bg(bg)
+        .child(t_med(label, 12.0, fg))
+}
+
+fn pill(label: str, fg: bloodui.Rgba, bg: bloodui.Rgba) -> bloodui.Div {
+    bloodui.div().px(8.0).py(3.0).bg(bg).child(t(label, 11.0, fg))
+}
+
+fn progress_bar(pct: f32, p: Palette) -> bloodui.Div {
+    let frac = std.num.clamp(pct, 0.0, 100.0) / 100.0
+    bloodui.div().h(.Px(4.0)).w_full().bg(p.pill)
+        .child(bloodui.div().h(.Px(4.0)).w(.Percent(frac)).bg(p.accent))
+}
+
+fn status_style(status: str, p: Palette) -> (bloodui.Rgba, bloodui.Rgba) {
+    if status == "completed" { (p.ok, p.pill) }
+    else if status == "error" { (p.err, p.pill) }
+    else if status == "downloading" || status == "seeding" { (p.accent, p.pill) }
+    else if status == "paused" { (p.warn, p.pill) }
+    else { (p.muted, p.pill) }
+}
+
+fn empty_state(text: str, p: Palette) -> bloodui.Div {
+    bloodui.div().flex_col().items_center().justify_center().gap(8.0).p(40.0).flex_1()
+        .child(t(text, 16.0, p.muted))
+}
+
+fn nav_item(icon_key: str, label: str, id: str, active: bool, p: Palette, badge: u64) -> bloodui.Div {
+    let base = bloodui.div().id(bloodui.ElementId.new(id.clone())).w_full().px(10.0).py(7.0)
+        .cursor_pointer().flex_row().items_center().gap(10.0)
+    let base = if active { base.bg(p.pill) } else { base }
+    let base = base.child(icon(icon_key, 15.0, if active { p.text } else { p.muted }))
+        .child(t(label, 13.0, if active { p.text } else { p.muted }))
+    if badge > 0 {
+        base.child(bloodui.div().flex_1())
+            .child(bloodui.div().px(6.0).py(1.0).bg(p.accent)
+                .child(t("${badge}", 10.0, p.accent_fg)))
+    } else {
+        base
+    }
+}
+
+fn trackers_view(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let head = bloodui.div().flex_row().gap(8.0).items_center().pb(12.0)
+        .child(t_med("Trackers", 22.0, p.text))
+        .child(bloodui.div().flex_1())
+        .child(btn("Add tracker".clone(), "tracker-open".clone(), p, false))
+        .child(btn("Sync list".clone(), "act:trackers-update".clone(), p, true))
+    let input = if state.tracker_editing {
+        bloodui.div().flex_row().gap(8.0).items_center().p(8.0).bg(p.panel)
+            .border_color(p.border).border_1()
+            .child(tm(if state.tracker_value.len() > 0 { "${state.tracker_value}▌".clone() } else { "udp://… or https://…".clone() }, 12.0, p.text).flex_1())
+            .child(btn("Cancel".clone(), "tracker-cancel".clone(), p, false))
+            .child(btn("Add".clone(), "tracker-submit".clone(), p, true))
+    } else {
+        bloodui.div()
+    }
+    let mut_list = bloodui.div().flex_col().gap(8.0)
+    let shown = 0u64
+    for url in state.trackers.clone() {
+        if shown < 15 {
+            mut_list = mut_list.child(bloodui.div().flex_row().items_center().gap(8.0).px(10.0).py(8.0)
+                .bg(p.panel).border_color(p.border).border_1()
+                .child(tm(url.clone(), 11.5, p.muted).flex_1())
+                .child(btn("Remove".clone(), "act:tracker-remove:${url}".clone(), p, false)))
+        }
+        shown = shown + 1
+    }
+    let body = if state.trackers.len() == 0 {
+        empty_state("No trackers — sync the list to start".clone(), p)
+    } else {
+        bloodui.div().flex_col().flex_1().gap(8.0).pt(14.0).child(input).child(mut_list)
+    }
+    bloodui.div().flex_col().flex_1().child(head).child(bloodui.div().h(.Px(1.0)).w_full().bg(p.border)).child(body)
+}
+
+fn notifications_view(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let head = bloodui.div().flex_row().items_center().gap(8.0).pb(12.0)
+        .child(t_med("Notifications", 22.0, p.text))
+        .child(bloodui.div().flex_1())
+        .child(btn("Mark all read".clone(), "act:notifications-read".clone(), p, false))
+    let mut_list = bloodui.div().flex_col().gap(8.0).pt(14.0)
+    for n in state.notifications.clone() {
+        let marker = if n.read { "".clone() } else { "● ".clone() }
+        let color = if n.kind == "error" { p.err } else { p.ok }
+        mut_list = mut_list.child(bloodui.div().flex_col().gap(4.0).p(12.0).bg(p.panel)
+            .border_color(p.border).border_1()
+            .child(bloodui.div().flex_row().gap(8.0).items_center()
+                .child(pill(n.kind.clone(), color, p.pill))
+                .child(t_med("${marker}${n.title}".clone(), 13.0, p.text).flex_1()))
+            .child(t(n.body.clone(), 12.0, p.muted)))
+    }
+    let body = if state.notifications.len() == 0 {
+        empty_state("No notifications yet".clone(), p)
+    } else {
+        mut_list
+    }
+    bloodui.div().flex_col().flex_1().child(head).child(bloodui.div().h(.Px(1.0)).w_full().bg(p.border)).child(body)
+}
+
+fn setting_value(state: blotrix.ui.state.UiState, key: str) -> str {
+    match state.settings.clone() {
+        .Some(s) => blotrix.core.settings.get_key(s, key.clone()) ?? "".clone(),
+        .None => "".clone(),
+    }
+}
+
+fn fit_text(value: str, max_chars: u64) -> str {
+    if value.len() <= max_chars { return value.clone() }
+    let cut = value.floor_char_boundary(max_chars - 1)
+    "${value[0..cut]}…".clone()
+}
+
+fn section_card(title: str, p: Palette) -> bloodui.Div {
+    bloodui.div().flex_col().p(8.0).bg(p.panel)
+        .border_color(p.border).border_1()
+        .child(t_med(title, 13.0, p.text).px(8.0).pb(4.0).pt(6.0))
+}
+
+fn setting_row(label: str, control: bloodui.Div, p: Palette) -> bloodui.Div {
+    bloodui.div().flex_row().items_center().gap(12.0).px(8.0).py(6.0)
+        .child(t(label, 13.0, p.text).flex_1())
+        .child(control.clone())
+}
+
+fn value_field(state: blotrix.ui.state.UiState, key: str, width: f32, mono: bool, p: Palette) -> bloodui.Div {
+    let raw = setting_value(state.clone(), key.clone())
+    let editing = state.edit_key == key
+    let shown = if editing {
+        fit_text("${state.edit_value}▌".clone(), 26)
+    } else if raw.len() == 0 {
+        "Not set".clone()
+    } else {
+        fit_text(raw.clone(), 26)
+    }
+    let fg = if editing || raw.len() > 0 { p.text } else { p.muted }
+    let base = bloodui.div().id(bloodui.ElementId.new("edit:${key}")).w(.Px(width))
+        .px(10.0).py(6.0).cursor_text().flex_row().items_center().justify_center()
+        .bg(if editing { p.panel } else { p.pill })
+    let base = if editing { base.border_color(p.accent).border_1() } else { base }
+    if mono { base.child(tmc(shown, 11.5, fg)) } else { base.child(tc(shown, 12.0, fg)) }
+}
+
+fn toggle(state: blotrix.ui.state.UiState, key: str, p: Palette) -> bloodui.Div {
+    let on = setting_value(state, key.clone()) == "true"
+    let track = bloodui.div().id(bloodui.ElementId.new("toggle:${key}"))
+        .w(.Px(38.0)).h(.Px(22.0)).px(2.0).flex_row().items_center().cursor_pointer()
+        .bg(if on { p.accent } else { p.pill })
+        .border_color(if on { p.accent } else { p.border }).border_1()
+    let track = if on { track.justify_end() } else { track.justify_start() }
+    track.child(bloodui.div().w(.Px(16.0)).h(.Px(16.0))
+        .bg(if on { bloodui.rgb(0xffffff) } else { p.muted }))
+}
+
+fn seg(label: str, id: str, active: bool, p: Palette, width: f32) -> bloodui.Div {
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).w(.Px(width)).py(4.0).cursor_pointer()
+        .flex_row().items_center().justify_center()
+        .bg(if active { p.accent } else { p.pill })
+        .child(tc_med(label, 11.0, if active { p.accent_fg } else { p.muted }))
+}
+
+fn seg_group(p: Palette) -> bloodui.Div {
+    bloodui.div().flex_row().gap(2.0).p(2.0).bg(p.pill)
+}
+
+fn theme_control(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let current = setting_value(state, "app.theme".clone())
+    seg_group(p)
+        .child(seg("System".clone(), "apply:app.theme=system".clone(), current == "system", p, 62.0))
+        .child(seg("Light".clone(), "apply:app.theme=light".clone(), current == "light", p, 62.0))
+        .child(seg("Dark".clone(), "apply:app.theme=dark".clone(), current == "dark", p, 62.0))
+}
+
+fn geoip_source_control(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let current = setting_value(state, "geoip.source".clone())
+    seg_group(p)
+        .child(seg("Loyal".clone(), "apply:geoip.source=loyalsoldier".clone(), current == "loyalsoldier", p, 62.0))
+        .child(seg("P3terx".clone(), "apply:geoip.source=p3terx".clone(), current == "p3terx", p, 62.0))
+        .child(seg("Custom".clone(), "apply:geoip.source=custom".clone(), current == "custom", p, 62.0))
+}
+
+fn general_card(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    section_card("General".clone(), p)
+        .child(setting_row("Default save folder".clone(),
+            value_field(state.clone(), "app.defaultSaveDir".clone(), 190.0, true, p), p))
+        .child(setting_row("Theme".clone(), theme_control(state.clone(), p), p))
+        .child(setting_row("Language".clone(),
+            value_field(state.clone(), "app.language".clone(), 64.0, false, p), p))
+        .child(setting_row("Minimize to tray".clone(),
+            toggle(state.clone(), "app.minimizeToTray".clone(), p), p))
+        .child(setting_row("Dashboard tiles".clone(),
+            value_field(state.clone(), "app.dashboardTiles".clone(), 190.0, true, p), p))
+}
+
+fn downloads_card(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    section_card("Downloads".clone(), p)
+        .child(setting_row("Max concurrent downloads".clone(),
+            value_field(state.clone(), "engine.maxConcurrentDownloads".clone(), 84.0, true, p), p))
+        .child(setting_row("Connections per server".clone(),
+            value_field(state.clone(), "engine.maxConnectionPerServer".clone(), 84.0, true, p), p))
+        .child(setting_row("Split count".clone(),
+            value_field(state.clone(), "engine.split".clone(), 84.0, true, p), p))
+        .child(setting_row("Max tries".clone(),
+            value_field(state.clone(), "engine.maxTries".clone(), 84.0, true, p), p))
+        .child(setting_row("Download limit (B/s)".clone(),
+            value_field(state.clone(), "engine.maxOverallDownloadLimit".clone(), 84.0, true, p), p))
+        .child(setting_row("Upload limit (B/s)".clone(),
+            value_field(state.clone(), "engine.maxOverallUploadLimit".clone(), 84.0, true, p), p))
+}
+
+fn bittorrent_card(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    section_card("BitTorrent".clone(), p)
+        .child(setting_row("Listen port".clone(),
+            value_field(state.clone(), "engine.listenPort".clone(), 84.0, true, p), p))
+        .child(setting_row("DHT listen port".clone(),
+            value_field(state.clone(), "engine.dhtListenPort".clone(), 84.0, true, p), p))
+        .child(setting_row("DHT enabled".clone(),
+            toggle(state.clone(), "engine.dhtEnabled".clone(), p), p))
+        .child(setting_row("Max peers".clone(),
+            value_field(state.clone(), "engine.btMaxPeers".clone(), 84.0, true, p), p))
+        .child(setting_row("Seed ratio".clone(),
+            value_field(state.clone(), "engine.seedRatio".clone(), 84.0, true, p), p))
+        .child(setting_row("Seed time (min)".clone(),
+            value_field(state.clone(), "engine.seedTime".clone(), 84.0, true, p), p))
+}
+
+fn network_card(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    section_card("Network".clone(), p)
+        .child(setting_row("RPC port".clone(),
+            value_field(state.clone(), "engine.rpcPort".clone(), 84.0, true, p), p))
+        .child(setting_row("Proxy".clone(),
+            value_field(state.clone(), "engine.proxy".clone(), 190.0, true, p), p))
+}
+
+fn features_card(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    section_card("Features".clone(), p)
+        .child(setting_row("GeoIP enabled".clone(),
+            toggle(state.clone(), "geoip.enabled".clone(), p), p))
+        .child(setting_row("GeoIP source".clone(),
+            geoip_source_control(state.clone(), p), p))
+        .child(setting_row("Media pipeline".clone(),
+            toggle(state.clone(), "media.enabled".clone(), p), p))
+        .child(setting_row("yt-dlp path".clone(),
+            value_field(state.clone(), "media.ytdlpPath".clone(), 190.0, true, p), p))
+        .child(setting_row("NAT mapping".clone(),
+            toggle(state.clone(), "nat.enabled".clone(), p), p))
+        .child(setting_row("Update manifest URL".clone(),
+            value_field(state.clone(), "update.manifestUrl".clone(), 190.0, true, p), p))
+}
+
+fn settings_view(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let editing = state.edit_key.len() > 0
+    let head = bloodui.div().flex_row().items_center().gap(8.0).pb(12.0)
+        .child(t_med("Settings", 22.0, p.text))
+        .child(bloodui.div().flex_1())
+    let head = if editing {
+        head.child(bloodui.div().px(8.0).py(3.0).bg(p.accent)
+            .child(t("Enter saves · Esc cancels".clone(), 11.0, p.accent_fg)))
+    } else { head }
+    let left = bloodui.div().flex_col().gap(12.0).flex_1()
+        .child(general_card(state.clone(), p))
+        .child(bittorrent_card(state.clone(), p))
+        .child(network_card(state.clone(), p))
+    let right = bloodui.div().flex_col().gap(12.0).flex_1()
+        .child(downloads_card(state.clone(), p))
+        .child(features_card(state.clone(), p))
+    bloodui.div().flex_col().flex_1()
+        .child(head)
+        .child(bloodui.div().h(.Px(1.0)).w_full().bg(p.border))
+        .child(bloodui.div().flex_row().gap(12.0).flex_1().items_start().pt(16.0).child(left).child(right))
+}
+
+fn add_dialog(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let dialog = bloodui.div().flex_col().gap(10.0).w(.Px(480.0)).p(20.0).bg(p.panel)
+        .border_color(p.border).border_1()
+        .child(t_med("New download", 16.0, p.text))
+        .child(t("Link", 11.0, p.muted))
+        .child(bloodui.div().px(10.0).py(8.0).bg(p.pill)
+            .child(tm(if state.add_url.len() > 0 { "${state.add_url}▌".clone() } else { "https://…".clone() }, 12.0, p.text)))
+        .child(t("Save folder", 11.0, p.muted))
+        .child(bloodui.div().px(10.0).py(8.0).bg(p.pill)
+            .child(tm(state.add_dir.clone(), 12.0, p.muted)))
+        .child(bloodui.div().flex_row().items_center().gap(8.0).pt(4.0)
+            .child(btn(if state.add_paused { "Add paused: on".clone() } else { "Add paused: off".clone() }, "add-paused".clone(), p, false))
+            .child(bloodui.div().flex_1())
+            .child(btn("Cancel".clone(), "add-cancel".clone(), p, false))
+            .child(btn("Download".clone(), "add-submit".clone(), p, true)))
+    bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).w_full().h_full()
+        .bg(p.overlay)
+        .flex_row().items_center().justify_center()
+        .child(dialog)
+}
+
+fn detail_panel(state: blotrix.ui.state.UiState, p: Palette) -> bloodui.Div {
+    let found: Option<blotrix.core.db.Task> = .None
+    for task in state.tasks.clone() {
+        if task.id == state.detail_id {
+            found = .Some(task.clone())
+            break
+        }
+    }
+    let body = bloodui.div().flex_col().gap(10.0).w(.Px(600.0)).max_w(.Percent(0.92)).p(20.0).bg(p.panel)
+        .border_color(p.border).border_1()
+    match found {
+        .Some(task) => {
+            body = body.child(bloodui.div().flex_row().items_center().gap(8.0)
+                .child(t_med(task.name.clone(), 16.0, p.text).flex_1())
+                .child(pill(task.status.clone(), p.accent, p.pill)))
+            body = body.child(tm(task.saveDir.clone(), 11.5, p.muted))
+            body = body.child(tm("${blotrix.core.util.format_bytes(task.totalBytes.to_i64())} · ${blotrix.core.util.format_speed(task.downloadSpeed.to_i64())} · ${task.uris.len()} URI(s)", 11.5, p.muted))
+            match task.infoHash {
+                .Some(ih) => body = body.child(tm("Info hash: ${ih}", 11.5, p.muted)),
+                .None => {}
+            }
+            body = body.child(t("Files (${state.detail_files.len()})", 12.0, p.muted))
+            let files_box = bloodui.div().flex_col().gap(3.0)
+            let shown = 0u64
+            for f in state.detail_files.clone() {
+                if shown < 12 {
+                    files_box = files_box.child(tm("${f.path}  (${blotrix.core.util.format_bytes(f.completedLength.to_i64())}/${blotrix.core.util.format_bytes(f.length.to_i64())})", 11.0, p.muted))
+                }
+                shown = shown + 1
+            }
+            body = body.child(files_box)
+            body = body.child(bloodui.div().flex_row().gap(8.0).justify_end()
+                .child(btn("Open folder".clone(), "act:open:${task.id}".clone(), p, false))
+                .child(btn("Close".clone(), "detail-close".clone(), p, true)))
+        }
+        .None => {
+            body = body.child(t("Task not found".clone(), 14.0, p.text))
+                .child(btn("Close".clone(), "detail-close".clone(), p, false))
+        }
+    }
+    bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).w_full().h_full().bg(p.overlay)
+        .flex_row().items_center().justify_center().child(body)
+}
+
+pub fn view(state: blotrix.ui.state.UiState) -> bloodui.Div {
+    let p = palette(state.dark)
+    let center = match state.view {
+        .Settings => settings_view(state.clone(), p),
+        .Trackers => trackers_view(state.clone(), p),
+        .Notifications => notifications_view(state.clone(), p),
+        _ => tasks_view(state.clone(), p),
+    }
+    let root = bloodui.div().relative().flex_row().size_full().bg(p.bg).text_color(p.text)
+        .child(sidebar(state.clone(), p))
+        .child(bloodui.div().w(.Px(1.0)).h_full().bg(p.border))
+        .child(bloodui.div().flex_col().flex_1().h_full().px(28.0).py(22.0).child(center))
+    if state.add_open {
+        root.child(add_dialog(state, p))
+    } else if state.detail_id.len() > 0 {
+        root.child(detail_panel(state, p))
+    } else {
+        root
+    }
+}

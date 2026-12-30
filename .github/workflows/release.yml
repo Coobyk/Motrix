@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Motrix $TAG" --generate-notes
+            gh release create "$TAG" --title "Blotrix $TAG" --generate-notes
           fi
 
   linux:
@@ -86,26 +86,112 @@ jobs:
           set -euo pipefail
           mkdir -p build
           blood build --release aria2.cli.main -o ./build/aria2c
-          blood build --release motrix.cli.main -o ./build/motrix
-          blood build --release motrix.cli.bt.main -o ./build/motrix-bt
-          blood build --release motrix.cli.bt_seed.main -o ./build/motrix-bt-seed
-          blood build --release motrix.ui.main -o ./build/motrix-ui
+          blood build --release blotrix.cli.main -o ./build/blotrix
+          blood build --release blotrix.cli.bt.main -o ./build/blotrix-bt
+          blood build --release blotrix.cli.bt_seed.main -o ./build/blotrix-bt-seed
+          blood build --release blotrix.ui.main -o ./build/blotrix-ui
 
       - name: Package
         run: |
           set -euo pipefail
-          mkdir -p dist/motrix-linux-x86_64
-          cp blood/build/aria2c dist/motrix-linux-x86_64/aria2c
-          cp blood/build/motrix dist/motrix-linux-x86_64/motrix
-          cp blood/build/motrix-bt dist/motrix-linux-x86_64/motrix-bt
-          cp blood/build/motrix-bt-seed dist/motrix-linux-x86_64/motrix-bt-seed
-          cp blood/build/motrix-ui dist/motrix-linux-x86_64/motrix-ui
-          cp /usr/local/lib/libwgpu_native.so dist/motrix-linux-x86_64/libwgpu_native.so
-          cp README.md dist/motrix-linux-x86_64/README.md
-          (cd dist && tar -czf motrix-linux-x86_64.tar.gz motrix-linux-x86_64 && sha256sum motrix-linux-x86_64.tar.gz > motrix-linux-x86_64.tar.gz.sha256)
+          mkdir -p dist/blotrix-linux-x86_64
+          cp blood/build/aria2c dist/blotrix-linux-x86_64/aria2c
+          cp blood/build/blotrix dist/blotrix-linux-x86_64/blotrix
+          cp blood/build/blotrix-bt dist/blotrix-linux-x86_64/blotrix-bt
+          cp blood/build/blotrix-bt-seed dist/blotrix-linux-x86_64/blotrix-bt-seed
+          cp blood/build/blotrix-ui dist/blotrix-linux-x86_64/blotrix-ui
+          cp /usr/local/lib/libwgpu_native.so dist/blotrix-linux-x86_64/libwgpu_native.so
+          cp README.md dist/blotrix-linux-x86_64/README.md
+          (cd dist && tar -czf blotrix-linux-x86_64.tar.gz blotrix-linux-x86_64 && sha256sum blotrix-linux-x86_64.tar.gz > blotrix-linux-x86_64.tar.gz.sha256)
 
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-        run: gh release upload "$TAG" dist/motrix-linux-x86_64.tar.gz dist/motrix-linux-x86_64.tar.gz.sha256 --clobber
+        run: gh release upload "$TAG" dist/blotrix-linux-x86_64.tar.gz dist/blotrix-linux-x86_64.tar.gz.sha256 --clobber
+
+  macos:
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Blood toolchain
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.24
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Test
+        working-directory: blood
+        run: blood test
+
+      - name: Build and package
+        run: |
+          set -euo pipefail
+          chmod +x packaging/macos/build-macos-app.sh
+          packaging/macos/build-macos-app.sh
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ZIP=$(ls Blotrix-*-macos-*.zip | head -n1)
+          shasum -a 256 "$ZIP" > "$ZIP.sha256"
+          gh release upload "$TAG" "$ZIP" "$ZIP.sha256" --clobber
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Blood toolchain
+        shell: pwsh
+        run: |
+          irm https://blood-lang.org/install.ps1 -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
+          pwsh -NoProfile -File "$env:RUNNER_TEMP\install-blood.ps1" -Version 0.0.24 -NoPathUpdate
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Fetch packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Test
+        working-directory: blood
+        run: blood test
+
+      - name: Build and package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Push-Location blood
+          try {
+            New-Item -ItemType Directory -Force -Path build | Out-Null
+            blood build --release blotrix.cli.main -o .\build\blotrix.exe
+            blood build --release blotrix.ui.main -o .\build\blotrix-ui.exe
+            blood build --release aria2.cli.main -o .\build\aria2c.exe
+            blood build --release blotrix.cli.bt.main -o .\build\blotrix-bt.exe
+            blood build --release blotrix.cli.bt_seed.main -o .\build\blotrix-bt-seed.exe
+          } finally {
+            Pop-Location
+          }
+          New-Item -ItemType Directory -Force -Path dist\win | Out-Null
+          Copy-Item blood\build\*.exe dist\win\
+          Copy-Item README.md dist\win\
+          Compress-Archive -Path dist\win\* -DestinationPath dist\blotrix-windows-x86_64.zip -Force
+          $hash = (Get-FileHash dist\blotrix-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  blotrix-windows-x86_64.zip" | Out-File dist\blotrix-windows-x86_64.zip.sha256 -Encoding ascii
+
+      - name: Upload release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+        run: gh release upload $env:TAG dist\blotrix-windows-x86_64.zip dist\blotrix-windows-x86_64.zip.sha256 --clobber

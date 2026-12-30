@@ -1,0 +1,325 @@
+namespace blotrix.core.aria2
+
+pub struct Engine {
+    pub port: u64,
+    pub secret: str,
+    pub base: str,
+}
+
+pub struct Reply {
+    pub ok: bool,
+    pub message: str,
+    pub value: std.json.Value,
+}
+
+fn fail_reply(message: str) -> Reply {
+    Reply { ok: false, message: message.clone(), value: std.json.Value.Null }
+}
+
+pub fn engine_for(s: blotrix.core.settings.Settings) -> Engine {
+    Engine {
+        port: s.engine.rpcPort,
+        secret: s.engine.rpcSecret.clone(),
+        base: "http://127.0.0.1:${s.engine.rpcPort}",
+    }
+}
+
+pub fn call(e: Engine, method: str, params: str) -> Reply needs { http.Client } {
+    let token = blotrix.core.util.json_str("token:${e.secret}")
+    let inner = params.trim()
+    let plist = if inner == "[]" || inner.len() == 0 {
+        "[$token]"
+    } else {
+        let body_inner = inner[1..inner.len() - 1].trim()
+        if body_inner.len() == 0 { "[$token]" } else { "[$token, $body_inner]" }
+    }
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":\"blotrix\",\"method\":${blotrix.core.util.json_str(method)},\"params\":$plist}"
+    let r0 = http.ClientRequest.post("${e.base}/jsonrpc").with_text_body(body)
+    let req = try { r0.with_header("content-type", "application/json")? } catch { _ => return fail_reply("bad engine request") }
+    let resp = try { http.Client.execute(req)? } catch { _ => return fail_reply("engine unreachable") }
+    let text = try { resp.text()? } catch { _ => return fail_reply("engine response failed") }
+    let doc = try { std.json.Value.parse(text)? } catch { _ => return fail_reply("invalid engine response") }
+    match blotrix.core.util.val_get(doc, "error") {
+        .Some(err) => {
+            let message = blotrix.core.util.val_str(err, "message") ?? "engine error".clone()
+            return fail_reply(message)
+        }
+        .None => {}
+    }
+    match blotrix.core.util.val_get(doc, "result") {
+        .Some(v) => Reply { ok: true, message: "".clone(), value: v },
+        .None => fail_reply("engine returned no result"),
+    }
+}
+
+pub fn get_version(e: Engine) -> Option<str> needs { http.Client } {
+    let rep = call(e, "aria2.getVersion", "[]")
+    if !rep.ok { return .None }
+    blotrix.core.util.val_str(rep.value, "version")
+}
+
+pub fn is_alive(e: Engine) -> bool needs { http.Client } {
+    get_version(e) is .Some(_)
+}
+
+fn sh_quote(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(39)
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 39 {
+            b.push_str("'\\''")
+        } else {
+            b.push_byte(c)
+        }
+        i = i + 1
+    }
+    b.push_byte(39)
+    b.to_str() ?? "''"
+}
+
+fn build_args(s: blotrix.core.settings.Settings) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let args = Vec.new<str>()
+    let session = blotrix.core.paths.session_path()
+    let log = std.path.join(blotrix.core.paths.logs_dir(), "aria2.log")
+    args.push("--enable-rpc=true".clone())
+    args.push("--rpc-listen-all=false".clone())
+    args.push("--rpc-listen-port=${s.engine.rpcPort}")
+    args.push("--rpc-secret=${s.engine.rpcSecret}")
+    args.push("--rpc-allow-origin-all=true".clone())
+    args.push("--dir=${s.app.defaultSaveDir}")
+    args.push("--continue=true".clone())
+    args.push("--auto-save-interval=10".clone())
+    args.push("--save-session=$session")
+    args.push("--save-session-interval=${s.engine.sessionSaveInterval}")
+    if std.sys.Fs.exists(session) ?? false {
+        args.push("--input-file=$session")
+    }
+    args.push("--max-concurrent-downloads=${s.engine.maxConcurrentDownloads}")
+    let conns = if s.engine.maxConnectionPerServer > 16 { 16 } else { s.engine.maxConnectionPerServer }
+    args.push("--max-connection-per-server=$conns")
+    args.push("--split=${s.engine.split}")
+    args.push("--min-split-size=${s.engine.minSplitSize}")
+    args.push("--max-overall-download-limit=${s.engine.maxOverallDownloadLimit}")
+    args.push("--max-overall-upload-limit=${s.engine.maxOverallUploadLimit}")
+    args.push("--max-tries=${s.engine.maxTries}")
+    args.push("--retry-wait=${s.engine.retryWait}")
+    args.push("--connect-timeout=${s.engine.connectTimeout}")
+    args.push("--timeout=${s.engine.socketTimeout}")
+    args.push("--lowest-speed-limit=${s.engine.lowestSpeedLimit}")
+    args.push("--user-agent=${s.engine.userAgent}")
+    args.push("--file-allocation=${s.engine.fileAllocation}")
+    args.push("--remote-time=${if s.engine.remoteTime { "true" } else { "false" }}")
+    args.push("--disk-cache=${s.engine.diskCache}")
+    args.push("--seed-ratio=${std.text.show(s.engine.seedRatio)}")
+    args.push("--seed-time=${s.engine.seedTime}")
+    args.push("--bt-max-peers=${s.engine.btMaxPeers}")
+    args.push("--enable-dht=${if s.engine.dhtEnabled { "true" } else { "false" }}")
+    args.push("--dht-listen-port=${s.engine.dhtListenPort}")
+    args.push("--listen-port=${s.engine.listenPort}")
+    args.push("--dht-file-path=${blotrix.core.paths.dht_path()}")
+    args.push("--dht-file-path6=${blotrix.core.paths.dht6_path()}")
+    args.push("--check-certificate=true".clone())
+    args.push("--allow-piece-length-change=true".clone())
+    args.push("--bt-detach-seed-only=true".clone())
+    args.push("--bt-hash-check-seed=true".clone())
+    args.push("--max-file-not-found=10".clone())
+    args.push("--enable-http-keep-alive=true".clone())
+    args.push("--content-disposition-default-utf8=true".clone())
+    args.push("--summary-interval=0".clone())
+    args.push("--console-log-level=warn".clone())
+    args.push("--quiet=true".clone())
+    args.push("--log=$log")
+    args.push("--log-level=warn".clone())
+    if s.engine.proxy.trim().len() > 0 {
+        args.push("--all-proxy=${s.engine.proxy}")
+    }
+    if s.engine.btTracker.trim().len() > 0 {
+        args.push("--bt-tracker=${s.engine.btTracker}")
+    }
+    args
+}
+
+pub fn exe_dir() -> str needs { std.sys.Process } {
+    let c = std.sys.command("sh".clone())
+    std.sys.arg(mut c, "-c".clone())
+    std.sys.arg(mut c, "readlink -f /proc/$$PPID/exe 2>/dev/null".clone())
+    let out = try { std.sys.Process.run(c)? } catch { _ => return "".clone() }
+    let p = out.stdout.trim()
+    if p.len() == 0 { return "".clone() }
+    std.path.parent(blotrix.core.util.owned(p)) ?? "".clone()
+}
+
+pub fn existing_path(path: str) -> Option<str> needs { std.sys.Fs } {
+    if path.len() > 0 && (std.sys.Fs.exists(blotrix.core.util.owned(path.clone())) ?? false) {
+        return Option.Some(blotrix.core.util.owned(path))
+    }
+    Option.None
+}
+
+fn aria2_program() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.sys.Env.var("ARIA2_PATH") {
+        .Some(v) => {
+            let t = v.trim()
+            if t.len() > 0 { return blotrix.core.util.owned(t) }
+        }
+        .None => {}
+    }
+    match std.sys.Env.var("BLOTRIX_ARIA2C") {
+        .Some(v) => {
+            let t = v.trim()
+            if t.len() > 0 { return blotrix.core.util.owned(t) }
+        }
+        .None => {}
+    }
+    let dirs = Vec.new<str>()
+    dirs.push(exe_dir())
+    dirs.push(blotrix.core.paths.home())
+    dirs.push(".".clone())
+    dirs.push("/usr/local/bin".clone())
+    for d in dirs {
+        if d.len() == 0 { continue }
+        let cand = std.path.join(d.clone(), "aria2c".clone())
+        match existing_path(cand) {
+            .Some(p) => return p,
+            .None => {}
+        }
+    }
+    match existing_path("/usr/bin/aria2c".clone()) {
+        .Some(p) => return p,
+        .None => {}
+    }
+    "aria2c".clone()
+}
+
+pub fn pid_path() -> str needs { std.sys.Env } {
+    std.path.join(blotrix.core.paths.home(), "engine.pid")
+}
+
+fn read_lock_pid() -> Option<u32> needs { std.sys.Fs, std.sys.Env } {
+    let text = std.sys.Fs.read_text(pid_path()) ?? ""
+    match blotrix.core.util.parse_u64_opt(text) {
+        .Some(v) => Option.Some(v.to_u32()),
+        .None => .None,
+    }
+}
+
+fn launch(s: blotrix.core.settings.Settings) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let prog = aria2_program()
+    let args = build_args(s)
+    let cmdline = "${sh_quote(prog)} "
+    for a in args {
+        cmdline.push(sh_quote(a))
+        cmdline.push(" ")
+    }
+    let log = std.path.join(blotrix.core.paths.logs_dir(), "aria2.log")
+    let pidfile = pid_path()
+    let script = "nohup $cmdline >> ${sh_quote(log)} 2>&1 & echo $! > ${sh_quote(pidfile)}"
+    let sh = std.sys.command("sh".clone())
+    std.sys.arg(mut sh, "-c".clone())
+    std.sys.arg(mut sh, script)
+    let ran = try { let _ = std.sys.Process.run(sh)?; true } catch { _ => false }
+    ran
+}
+
+pub fn ensure_engine(s: blotrix.core.settings.Settings) -> bool needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let e = engine_for(s)
+    if is_alive(e) { return true }
+    blotrix.core.paths.ensure_home()
+    let _ = blotrix.core.paths.ensure_dir(s.app.defaultSaveDir)
+    let _ = launch(s)
+    let waited: u64 = 0
+    while waited < 120 {
+        if is_alive(e) { return true }
+        std.time.sleep(std.time.millis(50))
+        waited = waited + 1
+    }
+    false
+}
+
+pub fn save_session(e: Engine) needs { http.Client } {
+    let _ = call(e, "aria2.saveSession", "[]")
+}
+
+pub fn stop_engine(s: blotrix.core.settings.Settings) needs { http.Client, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let e = engine_for(s)
+    if !is_alive(e) { return }
+    let _ = call(e, "aria2.saveSession", "[]")
+    let _ = call(e, "aria2.shutdown", "[]")
+    let waited: u64 = 0
+    while waited < 40 {
+        if !is_alive(e) { return }
+        std.time.sleep(std.time.millis(100))
+        waited = waited + 1
+    }
+    let _ = call(e, "aria2.forceShutdown", "[]")
+    match read_lock_pid() {
+        .Some(pid) => {
+            let c = std.sys.command("kill".clone())
+            std.sys.arg(mut c, "-9".clone())
+            std.sys.arg(mut c, "$pid")
+            let _ = try { let _ = std.sys.Process.run(c)?; () } catch { _ => () }
+        }
+        .None => {}
+    }
+}
+
+pub fn apply_global_options(s: blotrix.core.settings.Settings) needs { http.Client } {
+    let e = engine_for(s)
+    let opts = "{\"max-concurrent-downloads\":\"${s.engine.maxConcurrentDownloads}\",\"max-overall-download-limit\":\"${s.engine.maxOverallDownloadLimit}\",\"max-overall-upload-limit\":\"${s.engine.maxOverallUploadLimit}\",\"max-connection-per-server\":\"${if s.engine.maxConnectionPerServer > 16 { 16 } else { s.engine.maxConnectionPerServer }}\",\"split\":\"${s.engine.split}\",\"min-split-size\":\"${s.engine.minSplitSize}\",\"max-tries\":\"${s.engine.maxTries}\",\"retry-wait\":\"${s.engine.retryWait}\",\"connect-timeout\":\"${s.engine.connectTimeout}\",\"timeout\":\"${s.engine.socketTimeout}\",\"lowest-speed-limit\":\"${s.engine.lowestSpeedLimit}\",\"user-agent\":${blotrix.core.util.json_str(s.engine.userAgent)},\"file-allocation\":${blotrix.core.util.json_str(s.engine.fileAllocation)},\"remote-time\":\"${if s.engine.remoteTime { "true" } else { "false" }}\",\"disk-cache\":\"${s.engine.diskCache}\",\"seed-ratio\":\"${std.text.show(s.engine.seedRatio)}\",\"seed-time\":\"${s.engine.seedTime}\",\"bt-max-peers\":\"${s.engine.btMaxPeers}\"}"
+    let _ = call(e, "aria2.changeGlobalOption", "[$opts]")
+}
+
+pub fn global_stat(e: Engine) -> Option<std.json.Value> needs { http.Client } {
+    let rep = call(e, "aria2.getGlobalStat", "[]")
+    if !rep.ok { return .None }
+    .Some(rep.value)
+}
+
+pub fn tell_status(e: Engine, gid: str) -> Option<std.json.Value> needs { http.Client } {
+    let rep = call(e, "aria2.tellStatus", "[${blotrix.core.util.json_str(gid)}]")
+    if !rep.ok { return .None }
+    .Some(rep.value)
+}
+
+fn tell_list(e: Engine, method: str, offset: i64, limit: i64) -> Vec<std.json.Value> needs { http.Client } {
+    let params = "[$offset, $limit]"
+    let rep = call(e, method, params)
+    let out = Vec.new<std.json.Value>()
+    if !rep.ok { return out }
+    let n = blotrix.core.util.val_len(rep.value)
+    let i: u64 = 0
+    while i < n {
+        match blotrix.core.util.val_at(rep.value, i) {
+            .Some(v) => out.push(v),
+            .None => {}
+        }
+        i = i + 1
+    }
+    out
+}
+
+pub fn tell_active(e: Engine) -> Vec<std.json.Value> needs { http.Client } {
+    let rep = call(e, "aria2.tellActive", "[]")
+    let out = Vec.new<std.json.Value>()
+    if !rep.ok { return out }
+    let n = blotrix.core.util.val_len(rep.value)
+    let i: u64 = 0
+    while i < n {
+        match blotrix.core.util.val_at(rep.value, i) {
+            .Some(v) => out.push(v),
+            .None => {}
+        }
+        i = i + 1
+    }
+    out
+}
+
+pub fn tell_waiting(e: Engine, offset: i64, limit: i64) -> Vec<std.json.Value> needs { http.Client } {
+    tell_list(e, "aria2.tellWaiting", offset, limit)
+}
+
+pub fn tell_stopped(e: Engine, offset: i64, limit: i64) -> Vec<std.json.Value> needs { http.Client } {
+    tell_list(e, "aria2.tellStopped", offset, limit)
+}

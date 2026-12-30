@@ -1,0 +1,45 @@
+namespace blotrix.ui.icons
+
+pub const MENU: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 12H20'/><path d='M4 6H20'/><path d='M4 18H20'/></svg>"
+pub const PLUS: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 5V19'/><path d='M5 12H19'/></svg>"
+pub const SETTINGS: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M10.39 4.84L10.44 3.85A.9.9 0 0 1 11.34 3H12.66A.9.9 0 0 1 13.56 3.85L13.61 4.84A.9.9 0 0 0 14.17 5.62L14.98 5.96A.9.9 0 0 0 15.92 5.8L16.66 5.14A.9.9 0 0 1 17.9 5.17L18.83 6.1A.9.9 0 0 1 18.86 7.34L18.2 8.08A.9.9 0 0 0 18.04 9.02L18.38 9.83A.9.9 0 0 0 19.16 10.39L20.15 10.44A.9.9 0 0 1 21 11.34V12.66A.9.9 0 0 1 20.15 13.56L19.16 13.61A.9.9 0 0 0 18.38 14.17L18.04 14.98A.9.9 0 0 0 18.2 15.92L18.86 16.66A.9.9 0 0 1 18.83 17.9L17.9 18.83A.9.9 0 0 1 16.66 18.86L15.92 18.2A.9.9 0 0 0 14.98 18.04L14.17 18.38A.9.9 0 0 0 13.61 19.16L13.56 20.15A.9.9 0 0 1 12.66 21H11.34A.9.9 0 0 1 10.44 20.15L10.39 19.16A.9.9 0 0 0 9.83 18.38L9.02 18.04A.9.9 0 0 0 8.08 18.2L7.34 18.86A.9.9 0 0 1 6.1 18.83L5.17 17.9A.9.9 0 0 1 5.14 16.66L5.8 15.92A.9.9 0 0 0 5.96 14.98L5.62 14.17A.9.9 0 0 0 4.84 13.61L3.85 13.56A.9.9 0 0 1 3 12.66V11.34A.9.9 0 0 1 3.85 10.44L4.84 10.39A.9.9 0 0 0 5.62 9.83L5.96 9.02A.9.9 0 0 0 5.8 8.08L5.14 7.34A.9.9 0 0 1 5.17 6.1L6.1 5.17A.9.9 0 0 1 7.34 5.14L8.08 5.8A.9.9 0 0 0 9.02 5.96L9.83 5.62A.9.9 0 0 0 10.39 4.84Z'/><circle cx='12' cy='12' r='3'/></svg>"
+pub const HELP: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M10 9.5a2.5 2.5 0 1 1 4.1 1.92C12.6 12.1 12 12.6 12 13'/><path d='M12 17h0'/></svg>"
+pub const DOWNLOAD: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 14v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3'/><path d='M12 3V15'/><path d='M7 10L12 15L17 10'/></svg>"
+pub const CLOCK: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M12 7V12L15 14'/></svg>"
+pub const CHECK_CIRCLE: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M8 12L11 15L16 10'/></svg>"
+pub const X: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 6L18 18'/><path d='M18 6L6 18'/></svg>"
+pub const FOLDER_OPEN: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 19V7a3 3 0 0 1 3-3h3l2 2h5a3 3 0 0 1 3 3v2'/><path d='M3.44 18.68L5.66 12.03A1.5 1.5 0 0 1 7.08 11H18.92A1.5 1.5 0 0 1 20.34 12.97L18.46 18.63A2 2 0 0 1 16.56 20H4.39A1 1 0 0 1 3.44 18.68Z'/></svg>"
+pub const INFO: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M12 7h0'/><path d='M12 11V17'/></svg>"
+pub const REFRESH: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M20.49 15A9 9 0 1 1 20.49 9'/><path d='M14 9H20V3'/></svg>"
+pub const PAUSE: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='6' y='4' width='4' height='16' rx='2'/><rect x='14' y='4' width='4' height='16' rx='2'/></svg>"
+pub const PLAY: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M9.74 6.14L16.96 10.26A2 2 0 0 1 16.96 13.74L9.74 17.86A2.5 2.5 0 0 1 6 15.69V8.31A2.5 2.5 0 0 1 9.74 6.14Z'/></svg>"
+pub const BELL: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3V5'/><path d='M6 11a6 6 0 0 1 12 0v3c0 1.2.7 2.2 2 3H4c1.3-.8 2-1.8 2-3Z'/><path d='M10 21H14'/></svg>"
+pub const GLOBE: str = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='9'/><path d='M12 3a4 9 0 0 1 0 18a4 9 0 0 1 0-18Z'/><path d='M3 12H21'/></svg>"
+
+pub fn register(mut native: bloodui.NativeWindow) needs { ui.WindowHost } {
+    let entries: [(str, str)] = [
+        ("icon.menu".clone(), MENU.clone()),
+        ("icon.plus".clone(), PLUS.clone()),
+        ("icon.settings".clone(), SETTINGS.clone()),
+        ("icon.help".clone(), HELP.clone()),
+        ("icon.download".clone(), DOWNLOAD.clone()),
+        ("icon.clock".clone(), CLOCK.clone()),
+        ("icon.check".clone(), CHECK_CIRCLE.clone()),
+        ("icon.x".clone(), X.clone()),
+        ("icon.folder".clone(), FOLDER_OPEN.clone()),
+        ("icon.info".clone(), INFO.clone()),
+        ("icon.refresh".clone(), REFRESH.clone()),
+        ("icon.pause".clone(), PAUSE.clone()),
+        ("icon.play".clone(), PLAY.clone()),
+        ("icon.bell".clone(), BELL.clone()),
+        ("icon.globe".clone(), GLOBE.clone()),
+    ]
+    for entry in entries {
+        let key = entry.0.clone()
+        let src = entry.1.clone()
+        let _ = try {
+            native.register_svg_bytes(key, src, 16, 16)?
+            ()
+        } catch { _ => () }
+    }
+}

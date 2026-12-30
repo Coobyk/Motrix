@@ -1,6 +1,6 @@
 build/
 /settings.json
-/motrix.db*
+/blotrix.db*
 /aria2.*
 /engine.pid
 /*.session

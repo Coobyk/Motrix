@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Motrix</string>
+    <string>Blotrix</string>
     <key>CFBundleDisplayName</key>
-    <string>Motrix</string>
+    <string>Blotrix</string>
     <key>CFBundleIdentifier</key>
-    <string>com.coobyk.motrix</string>
+    <string>com.coobyk.blotrix</string>
     <key>CFBundleVersion</key>
     <string>0.1.0</string>
     <key>CFBundleShortVersionString</key>
@@ -32,10 +32,10 @@
         </dict>
         <dict>
             <key>CFBundleURLName</key>
-            <string>Motrix link</string>
+            <string>Blotrix link</string>
             <key>CFBundleURLSchemes</key>
             <array>
-                <string>motrix</string>
+                <string>blotrix</string>
             </array>
         </dict>
     </array>

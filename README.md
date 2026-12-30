@@ -10,7 +10,7 @@ and Node with a single Blood workspace. Downloads use our own Blood
 `blood/packages/aria2`, built as `aria2c` and driven over JSON-RPC exactly as
 upstream does), and BitTorrent uses
 [nexxeln/btorrent](https://github.com/nexxeln/btorrent) (vendored under
-`blood/packages/btorrent`) via the `motrix-bt` worker.
+`blood/packages/btorrent`) via the `blotrix-bt` worker.
 
 - **Forked from:** `agalwood/Motrix` @ `c96ed0e` (v2.7.2). The original tree
   and history stay on `main` / the `upstream` remote; this branch is the port.
@@ -36,7 +36,7 @@ upstream does), and BitTorrent uses
   allocation, global + per-task upload/download limits, seeding ratio/time,
   DHT/peer settings, listen/DHT ports.
 - **Persistence** — `settings.json` (atomic writes), SQLite task/store
-  (`motrix.db`, WAL), aria2 session file; restart continues downloads.
+  (`blotrix.db`, WAL), aria2 session file; restart continues downloads.
 - **Settings** — the full core setting set (General, Downloads, BitTorrent,
   Network/Advanced) with validation, masking of secrets and a
   `restartRequired` flag; editable from CLI, native UI and API.
@@ -45,15 +45,15 @@ upstream does), and BitTorrent uses
   to aria2.
 - **Notifications** — in-app completion/error records (list, unread count,
   mark read).
-- **CLI** (`motrix`) — `add`, `list`, `show`, `pause`, `resume`, `remove`,
+- **CLI** (`blotrix`) — `add`, `list`, `show`, `pause`, `resume`, `remove`,
   `retry`, `pause-all`, `resume-all`, `clear`, `watch`, `settings`,
   `engine`, `trackers`, `serve`, `status`, `version`.
-- **Native desktop UI** (`motrix-ui`, [BloodUI](https://github.com/Mail-0/BloodUI))
+- **Native desktop UI** (`blotrix-ui`, [BloodUI](https://github.com/Mail-0/BloodUI))
   — a native GPUI-style window with Dashboard, Downloads, Trackers,
   Notifications and Settings views; add-download dialog; task actions
   (pause/resume/retry/remove); tracker add/remove/sync; settings editing;
   engine status; light/dark themes; sidebar navigation; scrollable task list.
-- **Headless server** (`motrix serve`) — the same core over HTTP API + JSON-RPC
+- **Headless server** (`blotrix serve`) — the same core over HTTP API + JSON-RPC
   for server/NAS use (no browser UI).
 - **FTP downloads** — `ftp://` URLs (anonymous or `user:pass@host`, passive
   mode with `EPSV` and `PASV` fallback, `REST` resume) are handled by the
@@ -89,27 +89,27 @@ upstream does), and BitTorrent uses
   `command:pauseTask`, `command:resumeTask`, `command:removeTask`,
   `command:pauseAllTasks`, `command:resumeAllTasks`, `command:clearCompleted`,
   `command:updateSettings`).
-- **Token auth** — optional bearer token (`web.token`, `MOTRIX_WEB_TOKEN`);
+- **Token auth** — optional bearer token (`web.token`, `BLOTRIX_WEB_TOKEN`);
   non-loopback binds refuse to start without one. aria2 RPC binds loopback and
   always uses a generated secret.
 - **Security / safety** — URL scheme allow-list (no `file://`), bounded input
   sizes, JSON escaping in API responses, generated aria2 RPC secret.
 - **Torrent creator** — `nexxeln/btorrent` builds hybrid `.torrent` files for
   files and directories and parses torrent metadata
-  (`motrix torrent-create`, `POST /api/torrents/create`).
-- **BitTorrent downloads** — a `motrix-bt` worker runs `nexxeln/btorrent`
+  (`blotrix torrent-create`, `POST /api/torrents/create`).
+- **BitTorrent downloads** — a `blotrix-bt` worker runs `nexxeln/btorrent`
   sessions for `.torrent` and magnet tasks, writing live progress into the
   task store (the Blood aria2 engine is HTTP(S)-only).
 - **GeoIP** — MaxMind MMDB reader, database download (`loyalsoldier`,
-  `p3terx`, custom URL) and IP lookup (`motrix geoip`, `GET /api/geoip`).
+  `p3terx`, custom URL) and IP lookup (`blotrix geoip`, `GET /api/geoip`).
 - **Media pipeline** — `yt-dlp`/`ffmpeg` detection, URL resolution and
-  downloads (`motrix media`, `POST /api/media/resolve`), plus **HLS/DASH
-  muxing**: `motrix media mux <m3u8|mpd> --output FILE` (or
+  downloads (`blotrix media`, `POST /api/media/resolve`), plus **HLS/DASH
+  muxing**: `blotrix media mux <m3u8|mpd> --output FILE` (or
   `POST /api/media/mux`) concatenates HLS segments (master playlist picks the
   highest bandwidth variant, `EXT-X-MAP`) and DASH `SegmentList`/`SegmentTemplate`
   segments into one output file. Encrypted HLS is refused.
 - **Legacy import** — imports a v1 Motrix aria2 `download.session` profile
-  (`motrix legacy`, `POST /api/legacy/import`).
+  (`blotrix legacy`, `POST /api/legacy/import`).
 ## What is not implemented (gaps)
 
 These upstream features are **not** ported (see [PARITY.md](PARITY.md) for the
@@ -126,7 +126,7 @@ full table):
   marketplace are deferred).
 - **Native messaging / WebSocket extension protocol** — the bridge is an HTTP
   polling API; upstream media sniffing in the browser is not included.
-- **Upstream's aria2 SQLite fork** (motrixapp/aria2) — the port uses stock
+- **Upstream's aria2 SQLite fork** (blotrixapp/aria2) — the port uses stock
   `aria2c`.
 - **Windows/macOS installers** — packaging scripts exist under
   `packaging/macos` and `packaging/windows`, but they are untested and Linux
@@ -135,7 +135,7 @@ full table):
 ## Build and run
 
 Requirements: Blood 0.0.24 (pinned) and Clang 16+ (with lld). The engine
-(`aria2c`) and torrent worker (`motrix-bt`) are built from the vendored Blood
+(`aria2c`) and torrent worker (`blotrix-bt`) are built from the vendored Blood
 packages — no system `aria2c` is needed. Linux x86_64 is the verified platform.
 
 ```bash
@@ -144,11 +144,11 @@ blood pkg lock            # once; packages are pinned in package.lock
 blood check
 blood test                # 44 tests (core + BloodUI + aria2)
 blood build aria2.cli.main -o ./build/aria2c
-blood build motrix.cli.main -o ./build/motrix
-blood build motrix.cli.bt.main -o ./build/motrix-bt
-blood build motrix.ui.main -o ./build/motrix-ui
-./build/motrix version
-./build/motrix-ui         # native desktop app (needs a display)
+blood build blotrix.cli.main -o ./build/blotrix
+blood build blotrix.cli.bt.main -o ./build/blotrix-bt
+blood build blotrix.ui.main -o ./build/blotrix-ui
+./build/blotrix version
+./build/blotrix-ui         # native desktop app (needs a display)
 ```
 
 Or run the whole gate (fetch + check + test + build):
@@ -157,46 +157,46 @@ Or run the whole gate (fetch + check + test + build):
 cd blood && ./scripts/check.sh
 ```
 
-State lives in `$MOTRIX_HOME` (default `$XDG_CONFIG_HOME/Motrix`). Downloads go
+State lives in `$BLOTRIX_HOME` (default `$XDG_CONFIG_HOME/Blotrix`). Downloads go
 to `app.defaultSaveDir` (default `~/Downloads`).
 
 ### Quick start
 
 ```bash
-./build/motrix engine start
-./build/motrix add https://example.com/file.iso
-./build/motrix list
-./build/motrix watch
-./build/motrix show <id>
-./build/motrix pause <id> && ./build/motrix resume <id>
-./build/motrix serve --bind 127.0.0.1:8080   # HTTP API + engine
-./build/motrix-ui                            # native BloodUI desktop app
+./build/blotrix engine start
+./build/blotrix add https://example.com/file.iso
+./build/blotrix list
+./build/blotrix watch
+./build/blotrix show <id>
+./build/blotrix pause <id> && ./build/blotrix resume <id>
+./build/blotrix serve --bind 127.0.0.1:8080   # HTTP API + engine
+./build/blotrix-ui                            # native BloodUI desktop app
 ```
 
 ## CLI summary
 
 ```
-motrix add <url>... [--dir DIR] [--pause] [--json] [--referer URL]
+blotrix add <url>... [--dir DIR] [--pause] [--json] [--referer URL]
                     [--header 'K: V'] [--torrent FILE]
-motrix list [--filter all|active|completed|error] [--search TEXT] [--json]
-motrix show <id> [--json]
-motrix pause <id> | resume <id> | remove <id> [--delete-files] | retry <id>
-motrix pause-all | resume-all | clear
-motrix watch [--json] [--stats] [--follow] [--interval SECONDS]
-motrix settings list | get <key> | set <key> <value>
-motrix engine status | start | stop | restart
-motrix trackers list | add <url> | remove <url> | update | reset
-motrix serve [--bind HOST:PORT] [--port N]
-motrix torrent-create <path> [--output FILE] [--announce URL]
-motrix legacy detect | import [--root DIR]
-motrix media tools | resolve <url> | download <url> [--dir DIR]
-motrix geoip status | update | lookup <ip>
-motrix nat status
-motrix update check | download [--output FILE]
-motrix pair code [--client NAME] | list | approve <code> | token <code> | show-token
-motrix i18n list | get <lang> <key> | json <lang>
-motrix desktop status | autostart on|off | register-handler | uris ...
-motrix status | version
+blotrix list [--filter all|active|completed|error] [--search TEXT] [--json]
+blotrix show <id> [--json]
+blotrix pause <id> | resume <id> | remove <id> [--delete-files] | retry <id>
+blotrix pause-all | resume-all | clear
+blotrix watch [--json] [--stats] [--follow] [--interval SECONDS]
+blotrix settings list | get <key> | set <key> <value>
+blotrix engine status | start | stop | restart
+blotrix trackers list | add <url> | remove <url> | update | reset
+blotrix serve [--bind HOST:PORT] [--port N]
+blotrix torrent-create <path> [--output FILE] [--announce URL]
+blotrix legacy detect | import [--root DIR]
+blotrix media tools | resolve <url> | download <url> [--dir DIR]
+blotrix geoip status | update | lookup <ip>
+blotrix nat status
+blotrix update check | download [--output FILE]
+blotrix pair code [--client NAME] | list | approve <code> | token <code> | show-token
+blotrix i18n list | get <lang> <key> | json <lang>
+blotrix desktop status | autostart on|off | register-handler | uris ...
+blotrix status | version
 ```
 
 ## HTTP API
@@ -225,10 +225,10 @@ statuses listed in [spec/04-data-and-formats.md](spec/04-data-and-formats.md).
 ```
 blood/
   workspace.blood, package.lock
-  packages/motrix-core/     settings, paths, db, aria2, tasks, trackers, util + tests
-  packages/motrix-server/   HTTP API, JSON-RPC
-  packages/motrix-ui/       native BloodUI desktop app (`motrix-ui`)
-  packages/motrix-cli/      the `motrix` CLI + `motrix-bt` worker
+  packages/blotrix-core/     settings, paths, db, aria2, tasks, trackers, util + tests
+  packages/blotrix-server/   HTTP API, JSON-RPC
+  packages/blotrix-ui/       native BloodUI desktop app (`blotrix-ui`)
+  packages/blotrix-cli/      the `blotrix` CLI + `blotrix-bt` worker
   packages/aria2/           vendored Coobyk/aria2-blood (GPL-2.0) → `aria2c`
   packages/btorrent/        vendored nexxeln/btorrent (MIT)
 packaging/                  .desktop files, systemd unit, tar.gz/.deb builder
@@ -243,7 +243,7 @@ README.upstream.md          original Motrix README (v2.7.2)
 `tests/integration.sh` builds the binaries and exercises the port end to end
 (HTTP fixture server, Blood `aria2c` JSON-RPC conformance, checksum rejection,
 cookies + conditional-get, FTP download, torrent creation, a local btorrent
-seeder → `motrix-bt` transfer with SHA-256 check, and the HTTP API):
+seeder → `blotrix-bt` transfer with SHA-256 check, and the HTTP API):
 
 ```bash
 blood pkg fetch            # once, inside blood/
@@ -260,10 +260,10 @@ Clang 21):
 - `blood test` — 44/44 passing (core, 9 headless BloodUI, aria2 rewrite)
 - `tests/integration.sh` — all 8 groups pass (CLI, RPC protocol, checksum,
   cookies/conditional-get, FTP, torrent creator, BitTorrent transfer, HTTP API)
-- `blood build motrix.cli.main` — builds the `motrix` binary
-- `blood build motrix.ui.main` — builds the `motrix-ui` desktop binary
-- Real E2E: local fixture server → `motrix add` → download completes
-  (2097152 bytes) with matching SHA-256; `motrix serve` + `/api/health` +
+- `blood build blotrix.cli.main` — builds the `blotrix` binary
+- `blood build blotrix.ui.main` — builds the `blotrix-ui` desktop binary
+- Real E2E: local fixture server → `blotrix add` → download completes
+  (2097152 bytes) with matching SHA-256; `blotrix serve` + `/api/health` +
   `/api/tasks` return JSON.
 
 ## License and attribution

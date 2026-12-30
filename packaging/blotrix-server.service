@@ -1,0 +1,11 @@
+[Unit]
+Description=Blotrix headless download server
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/blotrix serve --bind 127.0.0.1:8080
+Environment=BLOTRIX_HOME=%h/.config/Blotrix
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

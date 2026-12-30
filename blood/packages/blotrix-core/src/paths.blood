@@ -1,0 +1,80 @@
+namespace blotrix.core.paths
+
+pub fn home() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("BLOTRIX_HOME") {
+        .Some(v) => {
+            let t = v.trim()
+            if t.len() > 0 { return blotrix.core.util.owned(t) }
+        }
+        .None => {}
+    }
+    let cfg = match std.sys.Env.var("XDG_CONFIG_HOME") {
+        .Some(v) => v.trim(),
+        .None => "",
+    }
+    if cfg.len() > 0 {
+        return std.path.join(blotrix.core.util.owned(cfg), "Blotrix")
+    }
+    let h = match std.sys.Env.var("HOME") {
+        .Some(v) => v.trim(),
+        .None => "/tmp",
+    }
+    std.path.join(std.path.join(blotrix.core.util.owned(h), ".config"), "Blotrix")
+}
+
+pub fn settings_path() -> str needs { std.sys.Env } {
+    std.path.join(home(), "settings.json")
+}
+
+pub fn db_path() -> str needs { std.sys.Env } {
+    std.path.join(home(), "blotrix.db")
+}
+
+pub fn session_path() -> str needs { std.sys.Env } {
+    std.path.join(home(), "aria2.session")
+}
+
+pub fn aria2_conf_path() -> str needs { std.sys.Env } {
+    std.path.join(home(), "aria2.conf")
+}
+
+pub fn aria2_db_path() -> str needs { std.sys.Env } {
+    std.path.join(home(), "aria2.db")
+}
+
+pub fn lock_path() -> str needs { std.sys.Env } {
+    std.path.join(home(), "engine.lock")
+}
+
+pub fn logs_dir() -> str needs { std.sys.Env } {
+    std.path.join(home(), "logs")
+}
+
+pub fn dht_path() -> str needs { std.sys.Env } {
+    std.path.join(home(), "dht.dat")
+}
+
+pub fn dht6_path() -> str needs { std.sys.Env } {
+    std.path.join(home(), "dht6.dat")
+}
+
+pub fn default_save_dir() -> str needs { std.sys.Env } {
+    let h = match std.sys.Env.var("HOME") {
+        .Some(v) => blotrix.core.util.owned(v.trim()),
+        .None => "/tmp".clone(),
+    }
+    std.path.join(h, "Downloads")
+}
+
+pub fn ensure_home() needs { std.sys.Fs, std.sys.Env } {
+    let h = home()
+    let _ = try { std.sys.Fs.make_dir_all(h)?; () } catch { _ => () }
+    let l = logs_dir()
+    let _ = try { std.sys.Fs.make_dir_all(l)?; () } catch { _ => () }
+}
+
+pub fn ensure_dir(dir: str) -> bool needs { std.sys.Fs } {
+    if std.sys.Fs.exists(dir) ?? false { return true }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; () } catch { _ => () }
+    std.sys.Fs.exists(dir) ?? false
+}

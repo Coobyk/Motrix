@@ -1,0 +1,145 @@
+namespace blotrix.core.legacy
+
+@derive(std.Json)
+pub struct LegacyEntry {
+    pub uri: str,
+    pub dir: str,
+    pub out: str,
+}
+
+@derive(std.Json)
+pub struct ScanResult {
+    pub found: bool,
+    pub root: str,
+    pub entries: Vec<LegacyEntry>,
+    pub error: str,
+}
+
+@derive(std.Json)
+pub struct ImportReport {
+    pub ok: bool,
+    pub imported: u64,
+    pub skipped: u64,
+    pub root: str,
+    pub error: str,
+}
+
+pub fn default_roots() -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    match std.sys.Env.var("HOME") {
+        .Some(home) => {
+            out.push(std.path.join(home.clone(), ".config/Motrix".clone()))
+            out.push(std.path.join(home.clone(), ".local/share/Motrix".clone()))
+            out.push(std.path.join(home.clone(), "Library/Application Support/Motrix".clone()))
+        }
+        .None => {}
+    }
+    match std.sys.Env.var("APPDATA") {
+        .Some(appdata) => out.push(std.path.join(appdata, "Motrix".clone())),
+        .None => {}
+    }
+    out
+}
+
+fn has_prefix(s: str, prefixes: [str]) -> bool {
+    for p in prefixes {
+        if s.starts_with(p) { return true }
+    }
+    false
+}
+
+fn looks_like_uri(s: str) -> bool {
+    has_prefix(s, ["http://", "https://", "ftp://", "ftps://", "sftp://", "magnet:", "metalink:"])
+}
+
+pub fn parse_session(text: str) -> Vec<LegacyEntry> {
+    let out = Vec.new<LegacyEntry>()
+    let current = LegacyEntry { uri: "".clone(), dir: "".clone(), out: "".clone() }
+    for raw in text.lines() {
+        if raw.trim().len() == 0 {
+            if current.uri.len() > 0 {
+                out.push(LegacyEntry { uri: current.uri.clone(), dir: current.dir.clone(), out: current.out.clone() })
+                current.uri = "".clone()
+                current.dir = "".clone()
+                current.out = "".clone()
+            }
+            continue
+        }
+        if raw.starts_with(" ") || raw.starts_with("\t") {
+            let line = raw.trim()
+            let eq = try { line.find("=")? } catch { _ => continue }
+            let k = line[0..eq]
+            let v = line[eq + 1..line.len()]
+            if k == "dir" { current.dir = blotrix.core.util.owned(v) }
+            else if k == "out" { current.out = blotrix.core.util.owned(v) }
+        } else if looks_like_uri(raw) {
+            if current.uri.len() > 0 {
+                out.push(LegacyEntry { uri: current.uri.clone(), dir: current.dir.clone(), out: current.out.clone() })
+                current.dir = "".clone()
+                current.out = "".clone()
+            }
+            current.uri = blotrix.core.util.owned(raw.trim())
+        }
+    }
+    if current.uri.len() > 0 {
+        out.push(LegacyEntry { uri: current.uri.clone(), dir: current.dir.clone(), out: current.out.clone() })
+    }
+    out
+}
+
+pub fn scan(root: str) -> ScanResult needs { std.sys.Fs } {
+    let path = std.path.join(root.clone(), "download.session".clone())
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => {
+        return ScanResult { found: false, root: blotrix.core.util.owned(root), entries: Vec.new<LegacyEntry>(), error: "download.session not found".clone() }
+    } }
+    ScanResult {
+        found: true,
+        root: blotrix.core.util.owned(root),
+        entries: parse_session(text),
+        error: "".clone(),
+    }
+}
+
+pub fn detect() -> ScanResult needs { std.sys.Fs, std.sys.Env } {
+    for root in default_roots() {
+        let r = scan(root.clone())
+        if r.found { return r }
+    }
+    ScanResult { found: false, root: "".clone(), entries: Vec.new<LegacyEntry>(), error: "no legacy Motrix profile found".clone() }
+}
+
+pub fn import_root(s: blotrix.core.settings.Settings, root: str) -> ImportReport needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client, sql.Db } {
+    let scanned = scan(root.clone())
+    if !scanned.found {
+        return ImportReport { ok: false, imported: 0, skipped: 0, root: blotrix.core.util.owned(root), error: scanned.error }
+    }
+    let imported: u64 = 0
+    let skipped: u64 = 0
+    for entry in scanned.entries {
+        let uris = Vec.new<str>()
+        uris.push(entry.uri.clone())
+        let dir = if entry.dir.len() > 0 { entry.dir.clone() } else { s.app.defaultSaveDir.clone() }
+        let req = blotrix.core.tasks.CreateRequest {
+            uris,
+            dir,
+            paused: false,
+            referer: "".clone(),
+            user_agent: "".clone(),
+            headers: "".clone(),
+            download_limit: 0,
+            upload_limit: 0,
+            torrent_b64: "".clone(),
+        }
+        match blotrix.core.tasks.create_task(s.clone(), req) {
+            .Ok { .. } => imported += 1,
+            _ => skipped += 1,
+        }
+    }
+    ImportReport {
+        ok: true,
+        imported,
+        skipped,
+        root: blotrix.core.util.owned(root),
+        error: "".clone(),
+    }
+}

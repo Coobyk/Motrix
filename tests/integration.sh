@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end integration checks for the Motrix Blood port.
+# End-to-end integration checks for the Blotrix Blood port.
 # Requires: blood (0.0.24), clang/lld, python3, curl.
 set -euo pipefail
 
@@ -17,9 +17,9 @@ if [ "${SKIP_BUILD:-0}" != "1" ]; then
   mkdir -p "$DIST"
   (cd "$BLOOD_DIR" && \
     blood build aria2.cli.main -o "$DIST/aria2c" && \
-    blood build motrix.cli.main -o "$DIST/motrix" && \
-    blood build motrix.cli.bt.main -o "$DIST/motrix-bt" && \
-    blood build motrix.cli.bt_seed.main -o "$DIST/motrix-bt-seed")
+    blood build blotrix.cli.main -o "$DIST/blotrix" && \
+    blood build blotrix.cli.bt.main -o "$DIST/blotrix-bt" && \
+    blood build blotrix.cli.bt_seed.main -o "$DIST/blotrix-bt-seed")
 fi
 
 TMP="$(mktemp -d)"
@@ -33,7 +33,7 @@ for line in out.splitlines():
     if len(parts) != 2:
         continue
     pid, args = parts
-    if args.startswith(prefix) and ("aria2c" in args or "motrix-bt" in args):
+    if args.startswith(prefix) and ("aria2c" in args or "blotrix-bt" in args):
         try:
             os.kill(int(pid), signal.SIGKILL)
         except Exception:
@@ -52,7 +52,7 @@ trap cleanup EXIT
 
 kill_stale
 
-export MOTRIX_HOME="$TMP/home"
+export BLOTRIX_HOME="$TMP/home"
 mkdir -p "$TMP/www" "$TMP/dl" "$TMP/rpc" "$TMP/seed" "$TMP/btout"
 head -c 1048576 /dev/urandom > "$TMP/www/data.bin"
 sha_src=$(sha256sum "$TMP/www/data.bin" | awk '{print $1}')
@@ -65,7 +65,7 @@ URL="http://127.0.0.1:$HTTP_PORT/data.bin"
 wait_task_status() {
   local name="$1"
   for _ in $(seq 1 80); do
-    "$DIST/motrix" list --json > "$TMP/list.json"
+    "$DIST/blotrix" list --json > "$TMP/list.json"
     st=$(python3 - "$TMP/list.json" "$name" <<'PY'
 import json,sys
 data=json.load(open(sys.argv[1]))
@@ -82,7 +82,7 @@ PY
 }
 
 echo "[1] CLI HTTP download via the Blood aria2c engine"
-"$DIST/motrix" add "$URL" --dir "$TMP/dl" >/dev/null
+"$DIST/blotrix" add "$URL" --dir "$TMP/dl" >/dev/null
 st=$(wait_task_status "data.bin")
 [ "$st" = "completed" ] || { echo "download failed: $st"; exit 1; }
 sha_dl=$(sha256sum "$TMP/dl/data.bin" | awk '{print $1}')
@@ -91,11 +91,11 @@ engine=$(ps -eo args | grep '/aria2c ' | grep -v grep | head -1 || true)
 echo "  ok (engine: $(echo "$engine" | awk '{print $1}'))"
 
 echo "[2] CLI task actions (pause / resume / remove)"
-"$DIST/motrix" add "$URL" --dir "$TMP/dl2" --pause >/dev/null
-id=$("$DIST/motrix" list --json | python3 -c 'import sys,json; d=json.load(sys.stdin); print([t["id"] for t in d if t["status"]=="paused"][0])')
-"$DIST/motrix" resume "$id" >/dev/null
-"$DIST/motrix" remove "$id" >/dev/null
-"$DIST/motrix" list --json | python3 -c 'import sys,json; d=json.load(sys.stdin); assert not any(t["id"]=="'"$id"'" for t in d)'
+"$DIST/blotrix" add "$URL" --dir "$TMP/dl2" --pause >/dev/null
+id=$("$DIST/blotrix" list --json | python3 -c 'import sys,json; d=json.load(sys.stdin); print([t["id"] for t in d if t["status"]=="paused"][0])')
+"$DIST/blotrix" resume "$id" >/dev/null
+"$DIST/blotrix" remove "$id" >/dev/null
+"$DIST/blotrix" list --json | python3 -c 'import sys,json; d=json.load(sys.stdin); assert not any(t["id"]=="'"$id"'" for t in d)'
 echo "  ok"
 
 echo "[3] aria2 JSON-RPC protocol conformance"
@@ -147,7 +147,7 @@ echo "[4] torrent creator (btorrent)"
 mkdir -p "$TMP/src/sub"
 echo hello > "$TMP/src/a.txt"
 echo world > "$TMP/src/sub/b.txt"
-"$DIST/motrix" torrent-create "$TMP/src" --output "$TMP/src.torrent" --announce udp://tracker.example:80/announce >/dev/null
+"$DIST/blotrix" torrent-create "$TMP/src" --output "$TMP/src.torrent" --announce udp://tracker.example:80/announce >/dev/null
 python3 - "$TMP/src.torrent" <<'PY'
 import sys
 data=open(sys.argv[1],'rb').read()
@@ -155,16 +155,16 @@ assert data.startswith(b'd') and b'4:info' in data and b'8:announce' in data and
 print('  torrent bytes:', len(data))
 PY
 
-echo "[5] BitTorrent transfer (btorrent seeder -> motrix-bt worker)"
-"$DIST/motrix-bt-seed" "$TMP/www/data.bin" "$TMP/seed" "$TMP/seed.torrent" > "$TMP/seed.log" 2>&1 &
+echo "[5] BitTorrent transfer (btorrent seeder -> blotrix-bt worker)"
+"$DIST/blotrix-bt-seed" "$TMP/www/data.bin" "$TMP/seed" "$TMP/seed.torrent" > "$TMP/seed.log" 2>&1 &
 SEED_PID=$!
 for _ in $(seq 1 60); do grep -q '^PORT ' "$TMP/seed.log" 2>/dev/null && break; sleep 0.25; done
 btport=$(grep '^PORT ' "$TMP/seed.log" | awk '{print $2}')
 [ -n "$btport" ] || { echo "seeder did not start"; cat "$TMP/seed.log"; exit 1; }
-MOTRIX_BT_PEERS="127.0.0.1:$btport" "$DIST/motrix" add --torrent "$TMP/seed.torrent" --dir "$TMP/btout" >/dev/null
+BLOTRIX_BT_PEERS="127.0.0.1:$btport" "$DIST/blotrix" add --torrent "$TMP/seed.torrent" --dir "$TMP/btout" >/dev/null
 bt_status=""
 for _ in $(seq 1 100); do
-  "$DIST/motrix" list --json > "$TMP/btlist.json"
+  "$DIST/blotrix" list --json > "$TMP/btlist.json"
   bt_status=$(python3 -c 'import json; d=json.load(open("'"$TMP/btlist.json"'")); print([t["status"] for t in d if t["kind"]=="bt"][0] if any(t["kind"]=="bt" for t in d) else "missing")')
   [ "$bt_status" = "completed" ] && break
   [ "$bt_status" = "error" ] && break
@@ -311,7 +311,7 @@ python3 "$TMP/ftp_server.py" "$TMP/www" "$FTP_PORT" >/dev/null 2>&1 &
 FTP_PID=$!
 sleep 0.5
 cp "$TMP/www/data.bin" "$TMP/www/ftp.bin"
-"$DIST/motrix" add "ftp://127.0.0.1:$FTP_PORT/ftp.bin" --dir "$TMP/ftp-dl" >/dev/null
+"$DIST/blotrix" add "ftp://127.0.0.1:$FTP_PORT/ftp.bin" --dir "$TMP/ftp-dl" >/dev/null
 st=$(wait_task_status "ftp.bin")
 [ "$st" = "completed" ] || { echo "ftp download failed: $st"; exit 1; }
 sha_ftp=$(sha256sum "$TMP/ftp-dl/ftp.bin" | awk '{print $1}')
@@ -350,14 +350,14 @@ cat > "$TMP/www/ml.xml" <<'MLX'
   </file>
 </metalink>
 MLX
-"$DIST/motrix" add "metalink:http://127.0.0.1:18290/ml.xml" --dir "$TMP/metalink-dl" >/dev/null
+"$DIST/blotrix" add "metalink:http://127.0.0.1:18290/ml.xml" --dir "$TMP/metalink-dl" >/dev/null
 stm2=$(wait_task_status "m2.bin")
-[ "$stm2" = "completed" ] || { echo "motrix metalink: URI failed: $stm2"; exit 1; }
-[ -f "$TMP/metalink-dl/m2.bin" ] || { echo "motrix metalink output missing"; exit 1; }
+[ "$stm2" = "completed" ] || { echo "blotrix metalink: URI failed: $stm2"; exit 1; }
+[ -f "$TMP/metalink-dl/m2.bin" ] || { echo "blotrix metalink output missing"; exit 1; }
 echo "  ok"
 
 echo "[6] HTTP API"
-"$DIST/motrix" serve --port "$API_PORT" >"$TMP/serve.log" 2>&1 &
+"$DIST/blotrix" serve --port "$API_PORT" >"$TMP/serve.log" 2>&1 &
 API_PID=$!
 sleep 1.2
 for path in /api/health /api/stats /api/tasks /api/settings /api/desktop /api/i18n/en; do

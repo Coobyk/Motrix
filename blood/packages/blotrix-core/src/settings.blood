@@ -1,0 +1,722 @@
+namespace blotrix.core.settings
+
+@derive(std.Json)
+pub struct AppSettings {
+    pub defaultSaveDir: str = "",
+    pub theme: str = "system",
+    pub language: str = "en",
+    pub launchAtStartup: bool = false,
+    pub minimizeToTray: bool = false,
+    pub notifyOnComplete: bool = true,
+    pub notifyOnError: bool = true,
+    pub autofillClipboardLinks: bool = true,
+    pub downloadsOpeningView: str = "all",
+    pub fileDeletionMode: str = "trash",
+    pub byteUnitSystem: str = "binary",
+    pub dashboardTiles: str = "engine,speed,upload,download,active,transfer",
+}
+
+@derive(std.Json)
+pub struct EngineSettings {
+    pub rpcPort: u64 = 16800,
+    pub rpcSecret: str = "",
+    pub listenPort: u64 = 21301,
+    pub dhtListenPort: u64 = 26701,
+    pub dhtEnabled: bool = true,
+    pub performanceProfile: str = "auto",
+    pub maxConcurrentDownloads: u64 = 10,
+    pub maxConnectionPerServer: u64 = 64,
+    pub split: u64 = 16,
+    pub minSplitSize: u64 = 1048576,
+    pub userAgent: str = "Blotrix/2.7.2 (Blood)",
+    pub connectTimeout: u64 = 30,
+    pub socketTimeout: u64 = 30,
+    pub maxTries: u64 = 5,
+    pub retryWait: u64 = 10,
+    pub lowestSpeedLimit: u64 = 0,
+    pub btMaxPeers: u64 = 128,
+    pub seedRatio: f64 = 1.0,
+    pub seedTime: u64 = 60,
+    pub fileAllocation: str = "none",
+    pub remoteTime: bool = false,
+    pub diskCache: u64 = 0,
+    pub sessionSaveInterval: u64 = 15,
+    pub maxOverallDownloadLimit: u64 = 0,
+    pub maxOverallUploadLimit: u64 = 0,
+    pub proxy: str = "",
+    pub btTracker: str = "",
+}
+
+@derive(std.Json)
+pub struct WebSettings {
+    pub bind: str = "127.0.0.1:8080",
+    pub token: str = "",
+}
+
+@derive(std.Json)
+pub struct GeoipSettings {
+    pub enabled: bool = true,
+    pub source: str = "loyalsoldier",
+    pub customUrl: str = "",
+    pub databasePath: str = "",
+    pub autoUpdate: bool = false,
+}
+
+@derive(std.Json)
+pub struct NatSettings {
+    pub enabled: bool = false,
+    pub provider: str = "natpmp",
+    pub gateway: str = "",
+}
+
+@derive(std.Json)
+pub struct MediaSettings {
+    pub enabled: bool = true,
+    pub ytdlpPath: str = "yt-dlp",
+    pub ffmpegPath: str = "ffmpeg",
+    pub preferredFormat: str = "best",
+}
+
+@derive(std.Json)
+pub struct UpdateSettings {
+    pub enabled: bool = false,
+    pub channel: str = "stable",
+    pub manifestUrl: str = "",
+}
+
+@derive(std.Json)
+pub struct Settings {
+    pub version: u64 = 1,
+    pub app: AppSettings = AppSettings {},
+    pub engine: EngineSettings = EngineSettings {},
+    pub web: WebSettings = WebSettings {},
+    pub geoip: GeoipSettings = GeoipSettings {},
+    pub nat: NatSettings = NatSettings {},
+    pub media: MediaSettings = MediaSettings {},
+    pub update: UpdateSettings = UpdateSettings {},
+}
+
+pub enum Apply {
+    Ok,
+    Unknown { key: str },
+    Invalid { message: str },
+}
+
+pub struct PatchResult {
+    pub ok: bool,
+    pub restart_required: bool,
+    pub error: str,
+}
+
+pub fn defaults() -> Settings needs { std.sys.Env, std.sys.Clock } {
+    let mut_s = Settings {}
+    mut_s.app.defaultSaveDir = blotrix.core.paths.default_save_dir()
+    mut_s.engine.rpcSecret = blotrix.core.util.random_hex(16)
+    mut_s
+}
+
+pub fn load() -> Settings needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let path = blotrix.core.paths.settings_path()
+    if !(std.sys.Fs.exists(path) ?? false) {
+        let s = defaults()
+        let _ = save(s)
+        return s
+    }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.trim().len() == 0 {
+        let s = defaults()
+        let _ = save(s)
+        return s
+    }
+    let parsed = try { std.json.decode<Settings>(text)? } catch { _ => Settings {} }
+    let s = parsed
+    let dirty = false
+    if s.engine.rpcSecret.len() == 0 {
+        s.engine.rpcSecret = blotrix.core.util.random_hex(16)
+        dirty = true
+    }
+    if s.app.defaultSaveDir.trim().len() == 0 {
+        s.app.defaultSaveDir = blotrix.core.paths.default_save_dir()
+        dirty = true
+    }
+    if s.engine.rpcPort < 1024 || s.engine.rpcPort > 65535 {
+        s.engine.rpcPort = 16800
+        dirty = true
+    }
+    if s.engine.userAgent.len() == 0 {
+        s.engine.userAgent = "Blotrix/2.7.2 (Blood)".clone()
+        dirty = true
+    }
+    if dirty { let _ = save(s) }
+    s
+}
+
+pub fn save(s: Settings) -> bool needs { std.sys.Fs, std.sys.Env } {
+    blotrix.core.paths.ensure_home()
+    let path = blotrix.core.paths.settings_path()
+    let b = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(s, std.json.PrettyOptions {}, mut b)
+    let text = b.to_str() ?? "" 
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?; true } catch { _ => false }
+}
+
+pub fn restart_required(old: Settings, new: Settings) -> bool {
+    old.engine.rpcPort != new.engine.rpcPort
+        || old.engine.rpcSecret != new.engine.rpcSecret
+        || old.engine.listenPort != new.engine.listenPort
+        || old.engine.dhtListenPort != new.engine.dhtListenPort
+        || old.engine.dhtEnabled != new.engine.dhtEnabled
+}
+
+fn u64_range(v: std.json.Value, lo: u64, hi: u64, name: str) -> Apply {
+    match v.as_u64() {
+        .Some(n) => {
+            if n < lo || n > hi {
+                return Apply.Invalid { message: "$name must be between $lo and $hi" }
+            }
+            Apply.Ok
+        }
+        .None => Apply.Invalid { message: "$name must be a number" },
+    }
+}
+
+fn f64_range(v: std.json.Value, lo: f64, hi: f64, name: str) -> Apply {
+    match v.as_f64() {
+        .Some(n) => {
+            if n < lo || n > hi {
+                return Apply.Invalid { message: "$name must be between $lo and $hi" }
+            }
+            Apply.Ok
+        }
+        .None => Apply.Invalid { message: "$name must be a number" },
+    }
+}
+
+fn one_of(v: std.json.Value, values: [str], name: str) -> Apply {
+    match v.as_str() {
+        .Some(s) => {
+            for allowed in values {
+                if s == allowed { return Apply.Ok }
+            }
+            Apply.Invalid { message: "$name has an unsupported value" }
+        }
+        .None => Apply.Invalid { message: "$name must be a string" },
+    }
+}
+
+fn bool_field(v: std.json.Value, name: str) -> Apply {
+    match v.as_bool() {
+        .Some(_) => Apply.Ok,
+        .None => Apply.Invalid { message: "$name must be true or false" },
+    }
+}
+
+fn string_field(v: std.json.Value, name: str) -> Apply {
+    match v.as_str() {
+        .Some(_) => Apply.Ok,
+        .None => Apply.Invalid { message: "$name must be a string" },
+    }
+}
+
+fn apply_app(mut a: AppSettings, key: str, v: std.json.Value) -> Apply {
+    let r = match key {
+        "defaultSaveDir" => {
+            match v.as_str() {
+                .Some(s) => {
+                    let t = s.trim()
+                    if t.len() == 0 || !t.starts_with("/") {
+                        Apply.Invalid { message: "app.defaultSaveDir must be an absolute path" }
+                    } else {
+                        a.defaultSaveDir = blotrix.core.util.owned(t)
+                        Apply.Ok
+                    }
+                }
+                .None => Apply.Invalid { message: "app.defaultSaveDir must be a string" },
+            }
+        }
+        "theme" => {
+            let r = one_of(v.clone(), ["system", "light", "dark"], "app.theme")
+            if r is .Ok { a.theme = v.as_str() ?? "system" }
+            r
+        }
+        "language" => {
+            let r = one_of(v.clone(), ["en", "zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es", "pt-BR", "ru", "it", "nl", "pl", "tr", "uk", "vi", "id", "th", "ar", "fa", "system"], "app.language")
+            if r is .Ok { a.language = v.as_str() ?? "en" }
+            r
+        }
+        "dashboardTiles" => {
+            let r = string_field(v.clone(), "app.dashboardTiles")
+            if r is .Ok { a.dashboardTiles = v.as_str() ?? "" }
+            r
+        }
+        "downloadsOpeningView" => {
+            let r = one_of(v.clone(), ["all", "active", "completed", "error"], "app.downloadsOpeningView")
+            if r is .Ok { a.downloadsOpeningView = v.as_str() ?? "all" }
+            r
+        }
+        "fileDeletionMode" => {
+            let r = one_of(v.clone(), ["trash", "permanent"], "app.fileDeletionMode")
+            if r is .Ok { a.fileDeletionMode = v.as_str() ?? "permanent" }
+            r
+        }
+        "byteUnitSystem" => {
+            let r = one_of(v.clone(), ["binary", "decimal"], "app.byteUnitSystem")
+            if r is .Ok { a.byteUnitSystem = v.as_str() ?? "binary" }
+            r
+        }
+        "launchAtStartup" => {
+            let r = bool_field(v.clone(), "app.launchAtStartup")
+            if r is .Ok { a.launchAtStartup = v.as_bool() ?? false }
+            r
+        }
+        "minimizeToTray" => {
+            let r = bool_field(v.clone(), "app.minimizeToTray")
+            if r is .Ok { a.minimizeToTray = v.as_bool() ?? false }
+            r
+        }
+        "notifyOnComplete" => {
+            let r = bool_field(v.clone(), "app.notifyOnComplete")
+            if r is .Ok { a.notifyOnComplete = v.as_bool() ?? true }
+            r
+        }
+        "notifyOnError" => {
+            let r = bool_field(v.clone(), "app.notifyOnError")
+            if r is .Ok { a.notifyOnError = v.as_bool() ?? true }
+            r
+        }
+        "autofillClipboardLinks" => {
+            let r = bool_field(v.clone(), "app.autofillClipboardLinks")
+            if r is .Ok { a.autofillClipboardLinks = v.as_bool() ?? true }
+            r
+        }
+        _ => Apply.Unknown { key: "app.$key".clone() },
+    }
+    r
+}
+
+fn apply_engine(mut e: EngineSettings, key: str, v: std.json.Value) -> Apply {
+    let r = match key {
+        "rpcPort" => {
+            let r = u64_range(v.clone(), 1024, 65535, "engine.rpcPort")
+            if r is .Ok { e.rpcPort = v.as_u64() ?? 16800 }
+            r
+        }
+        "rpcSecret" => {
+            let r = string_field(v.clone(), "engine.rpcSecret")
+            if r is .Ok { e.rpcSecret = v.as_str() ?? "" }
+            r
+        }
+        "listenPort" => {
+            let r = u64_range(v.clone(), 1024, 65535, "engine.listenPort")
+            if r is .Ok { e.listenPort = v.as_u64() ?? 21301 }
+            r
+        }
+        "dhtListenPort" => {
+            let r = u64_range(v.clone(), 1024, 65535, "engine.dhtListenPort")
+            if r is .Ok { e.dhtListenPort = v.as_u64() ?? 26701 }
+            r
+        }
+        "dhtEnabled" => {
+            let r = bool_field(v.clone(), "engine.dhtEnabled")
+            if r is .Ok { e.dhtEnabled = v.as_bool() ?? true }
+            r
+        }
+        "performanceProfile" => {
+            let r = one_of(v.clone(), ["auto", "balanced", "speed", "low"], "engine.performanceProfile")
+            if r is .Ok { e.performanceProfile = v.as_str() ?? "auto" }
+            r
+        }
+        "maxConcurrentDownloads" => {
+            let r = u64_range(v.clone(), 1, 200, "engine.maxConcurrentDownloads")
+            if r is .Ok { e.maxConcurrentDownloads = v.as_u64() ?? 10 }
+            r
+        }
+        "maxConnectionPerServer" => {
+            let r = u64_range(v.clone(), 1, 64, "engine.maxConnectionPerServer")
+            if r is .Ok { e.maxConnectionPerServer = v.as_u64() ?? 64 }
+            r
+        }
+        "split" => {
+            let r = u64_range(v.clone(), 1, 128, "engine.split")
+            if r is .Ok { e.split = v.as_u64() ?? 16 }
+            r
+        }
+        "minSplitSize" => {
+            let r = u64_range(v.clone(), 1048576, 1073741824, "engine.minSplitSize")
+            if r is .Ok { e.minSplitSize = v.as_u64() ?? 1048576 }
+            r
+        }
+        "userAgent" => {
+            let r = string_field(v.clone(), "engine.userAgent")
+            if r is .Ok { e.userAgent = v.as_str() ?? "" }
+            r
+        }
+        "connectTimeout" => {
+            let r = u64_range(v.clone(), 1, 600, "engine.connectTimeout")
+            if r is .Ok { e.connectTimeout = v.as_u64() ?? 30 }
+            r
+        }
+        "socketTimeout" => {
+            let r = u64_range(v.clone(), 1, 600, "engine.socketTimeout")
+            if r is .Ok { e.socketTimeout = v.as_u64() ?? 30 }
+            r
+        }
+        "maxTries" => {
+            let r = u64_range(v.clone(), 0, 100, "engine.maxTries")
+            if r is .Ok { e.maxTries = v.as_u64() ?? 5 }
+            r
+        }
+        "retryWait" => {
+            let r = u64_range(v.clone(), 0, 300, "engine.retryWait")
+            if r is .Ok { e.retryWait = v.as_u64() ?? 10 }
+            r
+        }
+        "lowestSpeedLimit" => {
+            let r = u64_range(v.clone(), 0, 1073741824, "engine.lowestSpeedLimit")
+            if r is .Ok { e.lowestSpeedLimit = v.as_u64() ?? 0 }
+            r
+        }
+        "btMaxPeers" => {
+            let r = u64_range(v.clone(), 1, 1000, "engine.btMaxPeers")
+            if r is .Ok { e.btMaxPeers = v.as_u64() ?? 128 }
+            r
+        }
+        "seedRatio" => {
+            let r = f64_range(v.clone(), 0.0, 100.0, "engine.seedRatio")
+            if r is .Ok { e.seedRatio = v.as_f64() ?? 1.0 }
+            r
+        }
+        "seedTime" => {
+            let r = u64_range(v.clone(), 0, 525600, "engine.seedTime")
+            if r is .Ok { e.seedTime = v.as_u64() ?? 60 }
+            r
+        }
+        "fileAllocation" => {
+            let r = one_of(v.clone(), ["none", "prealloc", "trunc", "falloc"], "engine.fileAllocation")
+            if r is .Ok { e.fileAllocation = v.as_str() ?? "none" }
+            r
+        }
+        "remoteTime" => {
+            let r = bool_field(v.clone(), "engine.remoteTime")
+            if r is .Ok { e.remoteTime = v.as_bool() ?? false }
+            r
+        }
+        "diskCache" => {
+            let r = u64_range(v.clone(), 0, 134217728, "engine.diskCache")
+            if r is .Ok { e.diskCache = v.as_u64() ?? 0 }
+            r
+        }
+        "sessionSaveInterval" => {
+            let r = u64_range(v.clone(), 10, 3600, "engine.sessionSaveInterval")
+            if r is .Ok { e.sessionSaveInterval = v.as_u64() ?? 15 }
+            r
+        }
+        "maxOverallDownloadLimit" => {
+            let r = u64_range(v.clone(), 0, 1073741824, "engine.maxOverallDownloadLimit")
+            if r is .Ok { e.maxOverallDownloadLimit = v.as_u64() ?? 0 }
+            r
+        }
+        "maxOverallUploadLimit" => {
+            let r = u64_range(v.clone(), 0, 1073741824, "engine.maxOverallUploadLimit")
+            if r is .Ok { e.maxOverallUploadLimit = v.as_u64() ?? 0 }
+            r
+        }
+        "proxy" => {
+            let r = string_field(v.clone(), "engine.proxy")
+            if r is .Ok { e.proxy = v.as_str() ?? "" }
+            r
+        }
+        "btTracker" => {
+            let r = string_field(v.clone(), "engine.btTracker")
+            if r is .Ok { e.btTracker = v.as_str() ?? "" }
+            r
+        }
+        _ => Apply.Unknown { key: "engine.$key".clone() },
+    }
+    r
+}
+
+fn apply_web(mut w: WebSettings, key: str, v: std.json.Value) -> Apply {
+    let r = match key {
+        "bind" => {
+            let r = string_field(v.clone(), "web.bind")
+            if r is .Ok { w.bind = v.as_str() ?? "" }
+            r
+        }
+        "token" => {
+            let r = string_field(v.clone(), "web.token")
+            if r is .Ok { w.token = v.as_str() ?? "" }
+            r
+        }
+        _ => Apply.Unknown { key: "web.$key".clone() },
+    }
+    r
+}
+
+fn apply_geoip(mut g: GeoipSettings, key: str, v: std.json.Value) -> Apply {
+    let r = match key {
+        "enabled" => {
+            let r = bool_field(v.clone(), "geoip.enabled")
+            if r is .Ok { g.enabled = v.as_bool() ?? true }
+            r
+        }
+        "source" => {
+            let r = one_of(v.clone(), ["loyalsoldier", "p3terx", "maxmind", "custom"], "geoip.source")
+            if r is .Ok { g.source = v.as_str() ?? "loyalsoldier" }
+            r
+        }
+        "customUrl" => {
+            let r = string_field(v.clone(), "geoip.customUrl")
+            if r is .Ok { g.customUrl = v.as_str() ?? "" }
+            r
+        }
+        "databasePath" => {
+            let r = string_field(v.clone(), "geoip.databasePath")
+            if r is .Ok { g.databasePath = v.as_str() ?? "" }
+            r
+        }
+        "autoUpdate" => {
+            let r = bool_field(v.clone(), "geoip.autoUpdate")
+            if r is .Ok { g.autoUpdate = v.as_bool() ?? false }
+            r
+        }
+        _ => Apply.Unknown { key: "geoip.$key".clone() },
+    }
+    r
+}
+
+fn apply_nat(mut n: NatSettings, key: str, v: std.json.Value) -> Apply {
+    let r = match key {
+        "enabled" => {
+            let r = bool_field(v.clone(), "nat.enabled")
+            if r is .Ok { n.enabled = v.as_bool() ?? false }
+            r
+        }
+        "provider" => {
+            let r = one_of(v.clone(), ["natpmp", "upnp"], "nat.provider")
+            if r is .Ok { n.provider = v.as_str() ?? "natpmp" }
+            r
+        }
+        "gateway" => {
+            let r = string_field(v.clone(), "nat.gateway")
+            if r is .Ok { n.gateway = v.as_str() ?? "" }
+            r
+        }
+        _ => Apply.Unknown { key: "nat.$key".clone() },
+    }
+    r
+}
+
+fn apply_media(mut m: MediaSettings, key: str, v: std.json.Value) -> Apply {
+    let r = match key {
+        "enabled" => {
+            let r = bool_field(v.clone(), "media.enabled")
+            if r is .Ok { m.enabled = v.as_bool() ?? true }
+            r
+        }
+        "ytdlpPath" => {
+            let r = string_field(v.clone(), "media.ytdlpPath")
+            if r is .Ok { m.ytdlpPath = v.as_str() ?? "yt-dlp" }
+            r
+        }
+        "ffmpegPath" => {
+            let r = string_field(v.clone(), "media.ffmpegPath")
+            if r is .Ok { m.ffmpegPath = v.as_str() ?? "ffmpeg" }
+            r
+        }
+        "preferredFormat" => {
+            let r = string_field(v.clone(), "media.preferredFormat")
+            if r is .Ok { m.preferredFormat = v.as_str() ?? "best" }
+            r
+        }
+        _ => Apply.Unknown { key: "media.$key".clone() },
+    }
+    r
+}
+
+fn apply_update(mut u: UpdateSettings, key: str, v: std.json.Value) -> Apply {
+    let r = match key {
+        "enabled" => {
+            let r = bool_field(v.clone(), "update.enabled")
+            if r is .Ok { u.enabled = v.as_bool() ?? false }
+            r
+        }
+        "channel" => {
+            let r = one_of(v.clone(), ["stable", "beta"], "update.channel")
+            if r is .Ok { u.channel = v.as_str() ?? "stable" }
+            r
+        }
+        "manifestUrl" => {
+            let r = string_field(v.clone(), "update.manifestUrl")
+            if r is .Ok { u.manifestUrl = v.as_str() ?? "" }
+            r
+        }
+        _ => Apply.Unknown { key: "update.$key".clone() },
+    }
+    r
+}
+
+fn apply_section(mut s: Settings, section: str, c: std.json.Cursor) -> Apply {
+    let cur = c
+    loop {
+        let next = try { cur.next_field()? } catch { _ => return Apply.Ok }
+        match next {
+            .None => return Apply.Ok,
+            .Some(f) => {
+                let key = try { f.key_str()? } catch { _ => "" }
+                let value = try { f.value.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }
+                let result = match section {
+                    "app" => apply_app(mut s.app, key, value),
+                    "engine" => apply_engine(mut s.engine, key, value),
+                    "web" => apply_web(mut s.web, key, value),
+                    "geoip" => apply_geoip(mut s.geoip, key, value),
+                    "nat" => apply_nat(mut s.nat, key, value),
+                    "media" => apply_media(mut s.media, key, value),
+                    "update" => apply_update(mut s.update, key, value),
+                    _ => Apply.Unknown { key: "$section.$key".clone() },
+                }
+                if !(result is .Ok) { return result }
+            }
+        }
+    }
+}
+
+pub fn apply_patch(mut s: Settings, text: str) -> PatchResult {
+    let before = s.clone()
+    let root = try { std.json.Value.parse(text)? } catch { _ => {
+        return PatchResult { ok: false, restart_required: false, error: "Invalid JSON body".clone() }
+    } }
+    if !root.is_object() {
+        return PatchResult { ok: false, restart_required: false, error: "Settings body must be a JSON object".clone() }
+    }
+    let c = std.json.Cursor.new(std.bytes.of_str(text))
+    let cur = c
+    loop {
+        let next = try { cur.next_field()? } catch { _ => break }
+        match next {
+            .None => break,
+            .Some(f) => {
+                let key = try { f.key_str()? } catch { _ => "" }
+                let res = match key {
+                    "app" | "engine" | "web" | "geoip" | "nat" | "media" | "update" => {
+                        let is_obj = try { f.value.kind()? } catch { _ => std.json.Kind.Null }
+                        match is_obj {
+                            .Object => apply_section(mut s, key, f.value),
+                            _ => Apply.Invalid { message: "$key must be an object" },
+                        }
+                    }
+                    _ => Apply.Unknown { key: key.clone() },
+                }
+                match res {
+                    .Ok => {}
+                    .Unknown { key } => {
+                        return PatchResult { ok: false, restart_required: false, error: "Unknown setting: $key".clone() }
+                    }
+                    .Invalid { message } => {
+                        return PatchResult { ok: false, restart_required: false, error: message }
+                    }
+                }
+            }
+        }
+    }
+    let changed = restart_required(before, s)
+    PatchResult { ok: true, restart_required: changed, error: "".clone() }
+}
+
+pub fn set_key(mut s: Settings, key: str, raw: str) -> Apply {
+    let dot = try { key.find(".")? } catch { _ => return Apply.Unknown { key: key.clone() } }
+    let section = blotrix.core.util.owned(key[0..dot])
+    let leaf = blotrix.core.util.owned(key[dot + 1..key.len()])
+    let json_value = if raw == "true" || raw == "false" {
+        raw.clone()
+    } else if try { std.num.parse_i64(raw)?; true } catch { _ => false } {
+        raw.clone()
+    } else if try { std.num.parse_f64(raw)?; true } catch { _ => false } {
+        raw.clone()
+    } else {
+        blotrix.core.util.json_str(raw)
+    }
+    let wrapped = "{\"$leaf\": $json_value}"
+    let c = std.json.Cursor.new(std.bytes.of_str(wrapped))
+    let field = try { c.field(leaf)? } catch { _ => return Apply.Unknown { key: key.clone() } }
+    match section {
+        "app" => apply_app(mut s.app, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
+        "engine" => apply_engine(mut s.engine, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
+        "web" => apply_web(mut s.web, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
+        "geoip" => apply_geoip(mut s.geoip, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
+        "nat" => apply_nat(mut s.nat, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
+        "media" => apply_media(mut s.media, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
+        "update" => apply_update(mut s.update, leaf, try { field.decode<std.json.Value>()? } catch { _ => std.json.Value.Null }),
+        _ => Apply.Unknown { key: key.clone() },
+    }
+}
+
+pub fn get_key(s: Settings, key: str) -> Option<str> {
+    let v = match key {
+        "app.defaultSaveDir" => s.app.defaultSaveDir.clone(),
+        "app.theme" => s.app.theme.clone(),
+        "app.language" => s.app.language.clone(),
+        "app.launchAtStartup" => std.text.show(s.app.launchAtStartup),
+        "app.minimizeToTray" => std.text.show(s.app.minimizeToTray),
+        "app.notifyOnComplete" => std.text.show(s.app.notifyOnComplete),
+        "app.notifyOnError" => std.text.show(s.app.notifyOnError),
+        "app.autofillClipboardLinks" => std.text.show(s.app.autofillClipboardLinks),
+        "app.downloadsOpeningView" => s.app.downloadsOpeningView.clone(),
+        "app.fileDeletionMode" => s.app.fileDeletionMode.clone(),
+        "app.byteUnitSystem" => s.app.byteUnitSystem.clone(),
+        "app.dashboardTiles" => s.app.dashboardTiles.clone(),
+        "geoip.enabled" => std.text.show(s.geoip.enabled),
+        "geoip.source" => s.geoip.source.clone(),
+        "geoip.customUrl" => s.geoip.customUrl.clone(),
+        "geoip.databasePath" => s.geoip.databasePath.clone(),
+        "geoip.autoUpdate" => std.text.show(s.geoip.autoUpdate),
+        "nat.enabled" => std.text.show(s.nat.enabled),
+        "nat.provider" => s.nat.provider.clone(),
+        "nat.gateway" => s.nat.gateway.clone(),
+        "media.enabled" => std.text.show(s.media.enabled),
+        "media.ytdlpPath" => s.media.ytdlpPath.clone(),
+        "media.ffmpegPath" => s.media.ffmpegPath.clone(),
+        "media.preferredFormat" => s.media.preferredFormat.clone(),
+        "update.enabled" => std.text.show(s.update.enabled),
+        "update.channel" => s.update.channel.clone(),
+        "update.manifestUrl" => s.update.manifestUrl.clone(),
+        "engine.rpcPort" => std.text.show(s.engine.rpcPort),
+        "engine.rpcSecret" => "••••••••".clone(),
+        "engine.listenPort" => std.text.show(s.engine.listenPort),
+        "engine.dhtListenPort" => std.text.show(s.engine.dhtListenPort),
+        "engine.dhtEnabled" => std.text.show(s.engine.dhtEnabled),
+        "engine.performanceProfile" => s.engine.performanceProfile.clone(),
+        "engine.maxConcurrentDownloads" => std.text.show(s.engine.maxConcurrentDownloads),
+        "engine.maxConnectionPerServer" => std.text.show(s.engine.maxConnectionPerServer),
+        "engine.split" => std.text.show(s.engine.split),
+        "engine.minSplitSize" => std.text.show(s.engine.minSplitSize),
+        "engine.userAgent" => s.engine.userAgent.clone(),
+        "engine.connectTimeout" => std.text.show(s.engine.connectTimeout),
+        "engine.socketTimeout" => std.text.show(s.engine.socketTimeout),
+        "engine.maxTries" => std.text.show(s.engine.maxTries),
+        "engine.retryWait" => std.text.show(s.engine.retryWait),
+        "engine.lowestSpeedLimit" => std.text.show(s.engine.lowestSpeedLimit),
+        "engine.btMaxPeers" => std.text.show(s.engine.btMaxPeers),
+        "engine.seedRatio" => std.text.show(s.engine.seedRatio),
+        "engine.seedTime" => std.text.show(s.engine.seedTime),
+        "engine.fileAllocation" => s.engine.fileAllocation.clone(),
+        "engine.remoteTime" => std.text.show(s.engine.remoteTime),
+        "engine.diskCache" => std.text.show(s.engine.diskCache),
+        "engine.sessionSaveInterval" => std.text.show(s.engine.sessionSaveInterval),
+        "engine.maxOverallDownloadLimit" => std.text.show(s.engine.maxOverallDownloadLimit),
+        "engine.maxOverallUploadLimit" => std.text.show(s.engine.maxOverallUploadLimit),
+        "engine.proxy" => s.engine.proxy.clone(),
+        "engine.btTracker" => s.engine.btTracker.clone(),
+        "web.bind" => s.web.bind.clone(),
+        "web.token" => if s.web.token.len() > 0 { "••••••••".clone() } else { "".clone() },
+        _ => return .None,
+    }
+    Option.Some(v)
+}
+
+pub fn masked_json(s: Settings) -> str {
+    let c = s.clone()
+    if c.engine.rpcSecret.len() > 0 { c.engine.rpcSecret = "••••••••".clone() }
+    if c.web.token.len() > 0 { c.web.token = "••••••••".clone() }
+    std.json.encode(c)
+}

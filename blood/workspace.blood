@@ -1,5 +1,5 @@
 Workspace {
-    members: ["packages/motrix-core", "packages/motrix-cli", "packages/motrix-server", "packages/motrix-ui", "packages/btorrent", "packages/aria2"]
+    members: ["packages/blotrix-core", "packages/blotrix-cli", "packages/blotrix-server", "packages/blotrix-ui", "packages/btorrent", "packages/aria2"]
     toolchain: "0.0.24"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

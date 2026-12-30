@@ -1,0 +1,107 @@
+namespace blotrix.core.nat
+
+@derive(std.Json)
+pub struct NatStatus {
+    pub ok: bool,
+    pub provider: str,
+    pub gateway: str,
+    pub external_ip: str,
+    pub mapped_port: u64,
+    pub lifetime: u64,
+    pub error: str,
+}
+
+pub fn encode_external_request() -> [u8; 2] {
+    [0u8, 0u8]
+}
+
+pub fn encode_map_request(port: u16, lifetime: u32) -> [u8; 12] {
+    let out: [u8; 12] = [0u8; 12]
+    out[0] = 0u8
+    out[1] = 1u8
+    out[2] = 0u8
+    out[3] = 0u8
+    out[4] = (port >> 8).to_u8()
+    out[5] = (port & 0xFF).to_u8()
+    out[6] = (port >> 8).to_u8()
+    out[7] = (port & 0xFF).to_u8()
+    out[8] = (lifetime >> 24).to_u8()
+    out[9] = (lifetime >> 16).to_u8()
+    out[10] = (lifetime >> 8).to_u8()
+    out[11] = (lifetime & 0xFF).to_u8()
+    out
+}
+
+pub fn decode_external_response(bytes: [u8]) -> (u64, str) {
+    if bytes.len() < 12 { return (1u64, "".clone()) }
+    let result = (bytes[2].to_u64() << 8) | bytes[3].to_u64()
+    let ip = "${bytes[8]}.${bytes[9]}.${bytes[10]}.${bytes[11]}"
+    (result, ip)
+}
+
+pub fn decode_map_response(bytes: [u8]) -> (u64, u64, u64) {
+    if bytes.len() < 16 { return (1u64, 0u64, 0u64) }
+    let result = (bytes[2].to_u64() << 8) | bytes[3].to_u64()
+    let port = (bytes[10].to_u64() << 8) | bytes[11].to_u64()
+    let lifetime = (bytes[12].to_u64() << 24) | (bytes[13].to_u64() << 16) | (bytes[14].to_u64() << 8) | bytes[15].to_u64()
+    (result, port, lifetime)
+}
+
+pub fn default_gateway() -> Option<str> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text("/proc/net/route".clone())? } catch { _ => return Option.None }
+    for line in text.lines() {
+        let parts = line.split_whitespace()
+        if parts.len() >= 3 {
+            let dest = parts[1]
+            let gw = parts[2]
+            if dest == "00000000" && gw.len() == 8 && gw != "00000000" {
+                let b0 = try { std.num.parse_u64_radix(gw[6..8].clone(), 16)? } catch { _ => continue }
+                let b1 = try { std.num.parse_u64_radix(gw[4..6].clone(), 16)? } catch { _ => continue }
+                let b2 = try { std.num.parse_u64_radix(gw[2..4].clone(), 16)? } catch { _ => continue }
+                let b3 = try { std.num.parse_u64_radix(gw[0..2].clone(), 16)? } catch { _ => continue }
+                return Option.Some("${b0}.${b1}.${b2}.${b3}")
+            }
+        }
+    }
+    Option.None
+}
+
+fn run_tool(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    for a in args { std.sys.arg(mut c, a) }
+    let out = try { std.sys.Process.run(c)? } catch { _ => return Option.None }
+    Option.Some(blotrix.core.util.owned(out.stdout))
+}
+
+fn have_tool(name: str) -> bool needs { std.sys.Process } {
+    run_tool("sh".clone(), ["-c".clone(), "command -v ${name} >/dev/null 2>&1".clone()]) is .Some(_)
+}
+
+pub fn status(s: blotrix.core.settings.Settings) -> NatStatus needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let gw = if s.nat.gateway.trim().len() > 0 { s.nat.gateway.trim().clone() } else { default_gateway() ?? "".clone() }
+    if s.nat.provider == "upnp" {
+        if have_tool("upnpc".clone()) {
+            if run_tool("upnpc".clone(), ["-l".clone()]) is .Some(out) {
+                let ext = "".clone()
+                for line in out.lines() {
+                    let t = line.trim()
+                    if t.starts_with("ExternalIPAddress") {
+                        let eq = try { t.find("=")? } catch { _ => continue }
+                        ext = blotrix.core.util.owned(t[eq + 1..t.len()].trim())
+                    }
+                }
+                return NatStatus { ok: true, provider: "upnp".clone(), gateway: gw, external_ip: ext, mapped_port: 0, lifetime: 0, error: "".clone() }
+            }
+        }
+        return NatStatus { ok: false, provider: "upnp".clone(), gateway: gw, external_ip: "".clone(), mapped_port: 0, lifetime: 0, error: "upnpc is not available".clone() }
+    }
+    if have_tool("natpmpc".clone()) {
+        if run_tool("natpmpc".clone(), ["-a".clone(), "${s.engine.listenPort}".clone(), "${s.engine.listenPort}".clone(), "udp".clone(), "3600".clone()]) is .Some(out) {
+            return NatStatus { ok: true, provider: "natpmp".clone(), gateway: gw, external_ip: "".clone(), mapped_port: s.engine.listenPort, lifetime: 3600, error: "".clone() }
+        }
+    }
+    if gw.len() == 0 {
+        return NatStatus { ok: false, provider: s.nat.provider.clone(), gateway: "".clone(), external_ip: "".clone(), mapped_port: 0, lifetime: 0, error: "no default gateway found".clone() }
+    }
+    NatStatus { ok: false, provider: s.nat.provider.clone(), gateway: gw, external_ip: "".clone(), mapped_port: 0, lifetime: 0, error: "natpmpc/upnpc not installed".clone() }
+}

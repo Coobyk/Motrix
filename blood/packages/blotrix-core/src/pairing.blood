@@ -1,0 +1,142 @@
+namespace blotrix.core.pairing
+
+@derive(std.Json)
+pub struct PairRequest {
+    pub code: str,
+    pub client: str,
+    pub createdAt: i64,
+    pub expiresAt: i64,
+    pub approved: bool,
+}
+
+const ALPHABET: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+fn code_from_hex(hex: str) -> str {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < 8 && i * 2 + 1 < hex.len() {
+        let pair = try { std.num.parse_u64_radix(hex[i * 2..i * 2 + 2].clone(), 16)? } catch { _ => 0u64 }
+        let idx = pair % 32
+        b.push_byte(ALPHABET.byte(idx))
+        if i == 3 { b.push_byte(45u8) }
+        i += 1
+    }
+    b.to_str() ?? "0000-0000"
+}
+
+pub fn new_code() -> str needs { std.sys.Clock } {
+    code_from_hex(blotrix.core.util.random_hex(8))
+}
+
+fn save(r: PairRequest) -> bool needs { sql.Db } {
+    let k = "pair:${r.code}"
+    let v = std.json.encode(r)
+    let ok = try { blotrix.core.db.kv_set(k, v)?; true } catch { _ => false }
+    if !ok { return false }
+    let index = try { blotrix.core.db.kv_get("pair_index")? } catch { _ => Option.None<str> } ?? "".clone()
+    if !index.contains(r.code.clone()) {
+        let next = if index.len() == 0 { r.code.clone() } else { "${index},${r.code}" }
+        let _ = try { blotrix.core.db.kv_set("pair_index".clone(), next)?; true } catch { _ => false }
+    }
+    true
+}
+
+fn load(code: str) -> Option<PairRequest> needs { sql.Db } {
+    let v = try { blotrix.core.db.kv_get("pair:${code}")? } catch { _ => return Option.None }
+    match v {
+        .Some(text) => {
+            let parsed = try { std.json.decode<PairRequest>(text)? } catch { _ => return Option.None }
+            Option.Some(parsed)
+        }
+        .None => Option.None,
+    }
+}
+
+fn remove_code(code: str) needs { sql.Db } {
+    let _ = try { blotrix.core.db.kv_set("pair:${code}".clone(), "".clone())?; () } catch { _ => () }
+    let index = try { blotrix.core.db.kv_get("pair_index")? } catch { _ => Option.None<str> } ?? "".clone()
+    let out = Vec.new<str>()
+    for part in index.split(",") {
+        if part.len() > 0 && part != code { out.push(blotrix.core.util.owned(part)) }
+    }
+    let _ = try { blotrix.core.db.kv_set("pair_index".clone(), std.text.join(out, ","))?; () } catch { _ => () }
+}
+
+pub fn start(client: str) -> Option<PairRequest> needs { std.sys.Clock, sql.Db } {
+    let now = blotrix.core.util.now_ms()
+    let req = PairRequest {
+        code: new_code(),
+        client: blotrix.core.util.owned(client),
+        createdAt: now,
+        expiresAt: now + 300_000,
+        approved: false,
+    }
+    if save(req.clone()) { Option.Some(req) } else { Option.None }
+}
+
+pub fn approve(code: str) -> bool needs { std.sys.Clock, sql.Db } {
+    match load(code.clone()) {
+        .Some(r) => {
+            if r.expiresAt < blotrix.core.util.now_ms() { return false }
+            let updated = PairRequest { approved: true, ..r }
+            if !save(updated) { return false }
+            let _ = ensure_operator_token()
+            true
+        }
+        .None => false,
+    }
+}
+
+pub fn ensure_operator_token() -> Option<str> needs { std.sys.Clock, sql.Db } {
+    match operator_token() {
+        .Some(t) => Option.Some(t),
+        .None => {
+            let t = blotrix.core.util.random_hex(24)
+            if set_operator_token(t.clone()) { Option.Some(t) } else { Option.None }
+        }
+    }
+}
+
+pub fn operator_token() -> Option<str> needs { sql.Db } {
+    match (try { blotrix.core.db.kv_get("operator_token")? } catch { _ => Option.None<str> }) {
+        .Some(t) => if t.len() > 0 { Option.Some(t) } else { Option.None },
+        .None => Option.None,
+    }
+}
+
+pub fn set_operator_token(token: str) -> bool needs { sql.Db } {
+    try { blotrix.core.db.kv_set("operator_token".clone(), token)?; true } catch { _ => false }
+}
+
+pub fn exchange(code: str) -> Option<str> needs { std.sys.Clock, sql.Db } {
+    match load(code.clone()) {
+        .Some(r) => {
+            if !r.approved || r.expiresAt < blotrix.core.util.now_ms() { return Option.None }
+            let token = ensure_operator_token()
+            if token.is_some() { remove_code(code) }
+            token
+        }
+        .None => Option.None,
+    }
+}
+
+pub fn pending() -> Vec<PairRequest> needs { std.sys.Clock, sql.Db } {
+    let out = Vec.new<PairRequest>()
+    let index = try { blotrix.core.db.kv_get("pair_index")? } catch { _ => Option.None<str> } ?? "".clone()
+    let now = blotrix.core.util.now_ms()
+    for code in index.split(",") {
+        if code.len() == 0 { continue }
+        match load(blotrix.core.util.owned(code)) {
+            .Some(r) => if r.expiresAt > now { out.push(r) },
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn verify(token: str) -> bool needs { sql.Db } {
+    match operator_token() {
+        .Some(t) => token == t,
+        .None => false,
+    }
+}

@@ -6,8 +6,9 @@ cd "$(dirname "$0")/.."
 blood pkg fetch
 blood check
 blood test
-blood build motrix.cli.main -o ./build/motrix
-blood build motrix.cli.bt.main -o ./build/motrix-bt
+blood build blotrix.cli.main -o ./build/blotrix
+blood build blotrix.cli.bt.main -o ./build/blotrix-bt
+blood build blotrix.cli.bt_seed.main -o ./build/blotrix-bt-seed
 blood build aria2.cli.main -o ./build/aria2c
-blood build motrix.ui.main -o ./build/motrix-ui
+blood build blotrix.ui.main -o ./build/blotrix-ui
 echo "check ok"

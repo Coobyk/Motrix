@@ -1,0 +1,29 @@
+namespace blotrix.ui.fonts
+
+pub fn install(mut window: bloodui.Window) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let ts = bloodui.TextSystem.new()
+    let _ = ts.load_system_fonts()
+    // Layout measurement uses a slightly wider face than the renderer's Geist,
+    // which keeps the renderer from ellipsizing text that visually fits.
+    for path in ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".clone(),
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf".clone(),
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf".clone()] {
+        if std.sys.Fs.exists(path.clone()) ?? false {
+            let _ = try { ts.load_font_file("Geist".clone(), .Normal, .Normal, path.clone())? } catch { _ => 0u64 }
+            let _ = try { ts.load_font_file("Geist".clone(), .Medium, .Normal, path.clone())? } catch { _ => 0u64 }
+            let _ = try { ts.load_font_file("Geist".clone(), .Bold, .Normal, path.clone())? } catch { _ => 0u64 }
+            break
+        }
+    }
+    for path in ["/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf".clone(),
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf".clone(),
+        "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf".clone()] {
+        if std.sys.Fs.exists(path.clone()) ?? false {
+            let _ = try { ts.load_font_file("Geist".clone(), .Semibold, .Normal, path.clone())? } catch { _ => 0u64 }
+            let _ = try { ts.load_font_file("Geist Mono".clone(), .Normal, .Normal, path.clone())? } catch { _ => 0u64 }
+            let _ = try { ts.load_font_file("Geist Mono".clone(), .Medium, .Normal, path.clone())? } catch { _ => 0u64 }
+            break
+        }
+    }
+    window.set_text_system(ts)
+}

@@ -1,0 +1,12 @@
+Package {
+    name: "blotrix.cli"
+    version: "0.1.0"
+    entry: "blotrix.cli.main"
+    deps: [
+        Dep { name: "blotrix.core", source: .Path { path: "../blotrix-core" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }
+        Dep { name: "blotrix.server", source: .Path { path: "../blotrix-server" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Env] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    ffi: Ffi {}
+}
