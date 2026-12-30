@@ -1,6 +1,6 @@
-# Motrix — Blood rewrite
+# Blotrix — Blood rewrite
 
-[![CI](https://github.com/Coobyk/Motrix/actions/workflows/ci.yml/badge.svg)](https://github.com/Coobyk/Motrix/actions/workflows/ci.yml)
+[![CI](https://github.com/Coobyk/blotrix/actions/workflows/ci.yml/badge.svg)](https://github.com/Coobyk/blotrix/actions/workflows/ci.yml)
 
 A rewrite of [Motrix](https://github.com/agalwood/Motrix) (v2.7.2, MIT) in
 [Blood](https://blood-lang.org). Motrix is a full-featured download manager

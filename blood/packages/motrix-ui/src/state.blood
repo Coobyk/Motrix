@@ -143,7 +143,7 @@ pub fn apply_click(mut state: UiState, name: str) -> bool {
         return true
     }
     if name == "about" {
-        state.message = "Motrix 0.1.0 — Blood rewrite".clone()
+        state.message = "Blotrix 0.1.0 — Blood rewrite".clone()
         state.drawer_open = false
         return true
     }

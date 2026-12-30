@@ -26,7 +26,7 @@ pub fn palette(dark: bool) -> Palette {
             rail: bloodui.rgb(0x111111),
             text: bloodui.rgb(0xededed),
             muted: bloodui.rgb(0x9c9c9c),
-            accent: bloodui.rgb(0xb08bf0),
+            accent: bloodui.rgb(0xf87171),
             accent_fg: bloodui.rgb(0x111111),
             border: bloodui.rgb(0x282828),
             ok: bloodui.rgb(0x7fd4a8),
@@ -43,7 +43,7 @@ pub fn palette(dark: bool) -> Palette {
             rail: bloodui.rgb(0xf7f7f5),
             text: bloodui.rgb(0x1f1f1e),
             muted: bloodui.rgb(0x656461),
-            accent: bloodui.rgb(0x6b46c1),
+            accent: bloodui.rgb(0xdc2626),
             accent_fg: bloodui.rgb(0xffffff),
             border: bloodui.rgb(0xe8e8e5),
             ok: bloodui.rgb(0x216a4c),
@@ -112,9 +112,9 @@ fn sidebar(state: motrix.ui.state.UiState, p: Palette) -> bloodui.Div {
         .child(bloodui.div().flex_row().items_center().gap(8.0).px(6.0).pb(14.0)
             .child(bloodui.div().w(.Px(26.0)).h(.Px(26.0)).bg(p.text)
                 .flex_row().items_center().justify_center()
-                .child(bloodui.text("M".clone()).font_size(bloodui.px(14.0)).text_color(p.bg)
+                .child(bloodui.text("B".clone()).font_size(bloodui.px(14.0)).text_color(p.bg)
                     .w(.Px(14.0)).font(bloodui.Font { family: "Geist".clone(), weight: .Semibold })))
-            .child(t_semi("Motrix", 14.0, p.text)))
+            .child(t_semi("Blotrix", 14.0, p.text)))
         .child(bloodui.div().id(bloodui.ElementId.new("open-add".clone())).w_full()
             .px(10.0).py(8.0).bg(p.accent).cursor_pointer()
             .flex_row().items_center().gap(8.0)

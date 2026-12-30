@@ -258,7 +258,7 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock,
     let set = try { app.set_global(initial)?; true } catch { _ => false }
     if !set { out("motrix-ui: could not initialise state\n"); return 1 }
     let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
-    let options = bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Motrix".clone() }
+    let options = bloodui.WindowOptions { bounds: .Windowed { bounds }, title: "Blotrix".clone() }
     let native = try { bloodui.NativeWindow.open(bloodui.WindowId { value: 0 }, options)? } catch { _ => {
         out("motrix-ui: could not open a window\n")
         return 1
