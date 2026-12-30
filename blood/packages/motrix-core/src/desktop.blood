@@ -82,6 +82,22 @@ pub fn unregister_handler() needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     }
 }
 
+pub fn system_prefers_dark() -> bool needs { std.sys.Env, std.sys.Process } {
+    match std.sys.Env.var("MOTRIX_SYSTEM_THEME".clone()) {
+        .Some(v) => {
+            let t = v.trim()
+            if t == "dark" { return true }
+            if t == "light" { return false }
+        }
+        .None => {}
+    }
+    let c = std.sys.command("sh".clone())
+    std.sys.arg(mut c, "-c".clone())
+    std.sys.arg(mut c, "if command -v gsettings >/dev/null 2>&1; then cs=$$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null); case \"$$cs\" in *prefer-dark*) echo dark; exit 0;; *prefer-light*) echo light; exit 0;; esac; gt=$$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null); case \"$$gt\" in *dark*|*Dark*) echo dark; exit 0;; esac; fi; if command -v gdbus >/dev/null 2>&1; then r=$$(gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read org.freedesktop.appearance color-scheme 2>/dev/null); case \"$$r\" in *'uint32 1'*) echo dark; exit 0;; *'uint32 2'*) echo light; exit 0;; esac; fi; case \"$$GTK_THEME\" in *dark*|*Dark*) echo dark; exit 0;; esac; ks=\"\"; if command -v kreadconfig6 >/dev/null 2>&1; then ks=$$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null); fi; if [ -z \"$$ks\" ] && command -v kreadconfig5 >/dev/null 2>&1; then ks=$$(kreadconfig5 --file kdeglobals --group General --key ColorScheme 2>/dev/null); fi; case \"$$ks\" in *dark*|*Dark*) echo dark; exit 0;; esac; echo light".clone())
+    let out = try { std.sys.Process.run(c)? } catch { _ => return false }
+    out.stdout.trim().contains("dark")
+}
+
 pub fn self_binary() -> str needs { std.sys.Env } {
     match std.sys.Env.var("MOTRIX_BIN") {
         .Some(v) => if v.trim().len() > 0 { motrix.core.util.owned(v) } else { "motrix-ui".clone() },

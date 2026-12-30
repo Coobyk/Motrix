@@ -35,9 +35,17 @@ pub struct UiState {
     pub unread: u64 = 0,
     pub lang: str = "en",
     pub dark: bool = false,
+    pub system_dark: bool = false,
+    pub theme_poll_ms: i64 = 0,
 }
 
 impl bloodui.Global for UiState { fn key() -> str { "motrix.ui.state" } }
+
+pub fn effective_dark(theme: str, system_dark: bool) -> bool {
+    if theme == "dark" { return true }
+    if theme == "light" { return false }
+    system_dark
+}
 
 pub fn owned(s: str) -> str {
     let b = std.bytes.Bytes.new()
@@ -99,6 +107,17 @@ pub fn apply_click(mut state: UiState, name: str) -> bool {
     if name == "theme-toggle" {
         state.dark = !state.dark
         state.pending = Option.Some("theme".clone())
+        return true
+    }
+    if name.starts_with("apply:") {
+        state.pending = Option.Some("set:${owned(name[6..name.len()])}")
+        return true
+    }
+    if name.starts_with("toggle:") {
+        let key = owned(name[7..name.len()])
+        let current = get_setting(state.clone(), key.clone())
+        let next = if current == "true" { "false".clone() } else { "true".clone() }
+        state.pending = Option.Some("set:${key}=${next}")
         return true
     }
     if name == "dismiss-message" {

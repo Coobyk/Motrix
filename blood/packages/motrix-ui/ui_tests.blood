@@ -124,6 +124,20 @@ test "trackers notifications and settings views render" {
     let settings_text = frame_text(settings)
     assert settings_text.contains("Default save folder")
     assert settings_text.contains("Seed ratio")
+    assert hitboxes_has(settings, "toggle:app.minimizeToTray")
+    assert hitboxes_has(settings, "apply:app.theme=dark")
+    let max_y = 0.0
+    let max_x = 0.0
+    for hitbox in settings.hitboxes {
+        let origin = hitbox.bounds.origin()
+        let sz = hitbox.bounds.size()
+        let bottom = origin.y.value + sz.height.value
+        let right = origin.x.value + sz.width.value
+        if bottom > max_y { max_y = bottom }
+        if right > max_x { max_x = right }
+    }
+    assert max_y <= 740.0
+    assert max_x <= 1120.0
 }
 
 test "navigation and group clicks update state" {
@@ -177,6 +191,25 @@ test "settings edit emits a set command" {
     assert motrix.ui.state.apply_key(mut state, "enter".clone(), .None)
     assert state.pending == .Some("set:engine.split=18".clone())
     assert state.edit_key == ""
+}
+
+test "settings controls emit set commands" {
+    let state = sample_state()
+    assert motrix.ui.state.apply_click(mut state, "apply:app.theme=dark")
+    assert state.pending == .Some("set:app.theme=dark".clone())
+    state.pending = Option.None
+    assert motrix.ui.state.apply_click(mut state, "toggle:app.minimizeToTray")
+    assert state.pending == .Some("set:app.minimizeToTray=true".clone())
+    state.pending = Option.None
+    assert motrix.ui.state.apply_click(mut state, "toggle:geoip.enabled")
+    assert state.pending == .Some("set:geoip.enabled=false".clone())
+}
+
+test "system theme resolves to the detected appearance" {
+    assert motrix.ui.state.effective_dark("system".clone(), true)
+    assert !motrix.ui.state.effective_dark("system".clone(), false)
+    assert motrix.ui.state.effective_dark("dark".clone(), false)
+    assert !motrix.ui.state.effective_dark("light".clone(), true)
 }
 
 test "tracker dialog captures and submits a tracker url" {
@@ -246,3 +279,4 @@ test "lunicons icon svgs rasterize to visible pixels" {
         assert opaque > 0
     }
 }
+

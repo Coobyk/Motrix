@@ -16,6 +16,10 @@ fn refresh_data(mut app: bloodui.App) needs { std.sys.Fs, std.sys.Env, std.sys.C
     let unread = try { motrix.core.db.unread_count()? } catch { _ => 0u64 }
     let lang = motrix.core.i18n.normalize(s.app.language.clone())
     let prev = try { app.get_global<motrix.ui.state.UiState>()? } catch { _ => motrix.ui.state.UiState {} }
+    let now_ms = std.time.wall_ns() / 1_000_000
+    let poll_theme = prev.theme_poll_ms == 0 || now_ms - prev.theme_poll_ms > 10000
+    let system_dark = if poll_theme { motrix.core.desktop.system_prefers_dark() } else { prev.system_dark }
+    let dark = motrix.ui.state.effective_dark(s.app.theme.clone(), system_dark)
     let detail_files = if prev.detail_id.len() > 0 { motrix.core.tasks.files_of(s.clone(), prev.detail_id.clone()) } else { Vec.new<motrix.core.tasks.FileInfo>() }
     let _ = app.update_global<motrix.ui.state.UiState, ()> { state, _ => {
         state.settings = Option.Some(s.clone())
@@ -32,6 +36,9 @@ fn refresh_data(mut app: bloodui.App) needs { std.sys.Fs, std.sys.Env, std.sys.C
         state.unread = unread
         state.lang = lang.clone()
         state.detail_files = detail_files.clone()
+        state.system_dark = system_dark
+        state.dark = dark
+        if poll_theme { state.theme_poll_ms = now_ms }
     } } ?? ()
 }
 
@@ -216,6 +223,12 @@ fn register_handlers(mut window: bloodui.Window, state: motrix.ui.state.UiState)
         "edit:nat.enabled", "edit:nat.provider", "edit:update.enabled", "edit:update.manifestUrl"] {
         ids.push(id.clone())
     }
+    for id in ["toggle:app.minimizeToTray", "toggle:engine.dhtEnabled", "toggle:geoip.enabled",
+        "toggle:media.enabled", "toggle:nat.enabled",
+        "apply:app.theme=system", "apply:app.theme=light", "apply:app.theme=dark",
+        "apply:geoip.source=loyalsoldier", "apply:geoip.source=p3terx", "apply:geoip.source=custom"] {
+        ids.push(id.clone())
+    }
     for task in state.tasks {
         ids.push("act:pause:${task.id}")
         ids.push("act:resume:${task.id}")
@@ -237,7 +250,11 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock,
     let app = bloodui.App.new()
     defer app.close()
     let s0 = motrix.core.settings.load()
-    let initial = motrix.ui.state.UiState { dark: s0.app.theme == "dark" }
+    let system_dark = motrix.core.desktop.system_prefers_dark()
+    let initial = motrix.ui.state.UiState {
+        dark: motrix.ui.state.effective_dark(s0.app.theme.clone(), system_dark),
+        system_dark: system_dark,
+    }
     let set = try { app.set_global(initial)?; true } catch { _ => false }
     if !set { out("motrix-ui: could not initialise state\n"); return 1 }
     let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1120.0), bloodui.px(740.0)))
@@ -246,7 +263,7 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Clock,
         out("motrix-ui: could not open a window\n")
         return 1
     } }
-    let _ = native.window.load_system_fonts()
+    motrix.ui.fonts.install(mut native.window)
     motrix.ui.icons.register(mut native)
     let running = true
     let last_refresh: i64 = 0
