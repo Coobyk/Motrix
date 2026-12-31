@@ -2,7 +2,7 @@
 ; Build the binaries first (in blood/: blood build ...) into a .\dist\win folder, then:
 ;   iscc packaging\windows\blotrix.iss
 #define AppName "Blotrix"
-#define AppVersion "0.1.3"
+#define AppVersion "0.1.4"
 #define AppPublisher "Coobyk"
 #define AppExe "blotrix-ui.exe"
 

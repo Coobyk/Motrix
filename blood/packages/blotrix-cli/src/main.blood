@@ -9,7 +9,7 @@ fn err(s: str) needs { std.sys.Stdio } {
 }
 
 fn version_text() -> str {
-    "blotrix 0.1.3 (Blood rewrite)"
+    "blotrix 0.1.4 (Blood rewrite)"
 }
 
 fn usage() needs { std.sys.Stdio } {
