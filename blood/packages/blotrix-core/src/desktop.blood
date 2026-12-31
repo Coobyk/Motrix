@@ -82,6 +82,16 @@ pub fn unregister_handler() needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     }
 }
 
+fn windows_prefers_dark() -> bool needs { std.sys.Process } {
+    let c = std.sys.command("reg".clone())
+    std.sys.arg(mut c, "query".clone())
+    std.sys.arg(mut c, "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize".clone())
+    std.sys.arg(mut c, "/v".clone())
+    std.sys.arg(mut c, "AppsUseLightTheme".clone())
+    let out = try { std.sys.Process.run(c)? } catch { _ => return false }
+    out.stdout.contains("0x0")
+}
+
 pub fn system_prefers_dark() -> bool needs { std.sys.Env, std.sys.Process } {
     match std.sys.Env.var("BLOTRIX_SYSTEM_THEME".clone()) {
         .Some(v) => {
@@ -91,9 +101,10 @@ pub fn system_prefers_dark() -> bool needs { std.sys.Env, std.sys.Process } {
         }
         .None => {}
     }
+    if std.os.target() is .Windows { return windows_prefers_dark() }
     let c = std.sys.command("sh".clone())
     std.sys.arg(mut c, "-c".clone())
-    std.sys.arg(mut c, "if command -v gsettings >/dev/null 2>&1; then cs=$$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null); case \"$$cs\" in *prefer-dark*) echo dark; exit 0;; *prefer-light*) echo light; exit 0;; esac; gt=$$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null); case \"$$gt\" in *dark*|*Dark*) echo dark; exit 0;; esac; fi; if command -v gdbus >/dev/null 2>&1; then r=$$(gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read org.freedesktop.appearance color-scheme 2>/dev/null); case \"$$r\" in *'uint32 1'*) echo dark; exit 0;; *'uint32 2'*) echo light; exit 0;; esac; fi; case \"$$GTK_THEME\" in *dark*|*Dark*) echo dark; exit 0;; esac; ks=\"\"; if command -v kreadconfig6 >/dev/null 2>&1; then ks=$$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null); fi; if [ -z \"$$ks\" ] && command -v kreadconfig5 >/dev/null 2>&1; then ks=$$(kreadconfig5 --file kdeglobals --group General --key ColorScheme 2>/dev/null); fi; case \"$$ks\" in *dark*|*Dark*) echo dark; exit 0;; esac; echo light".clone())
+    std.sys.arg(mut c, "if [ \"$$(uname -s 2>/dev/null)\" = \"Darwin\" ]; then s=$$(defaults read -g AppleInterfaceStyle 2>/dev/null); case \"$$s\" in *Dark*) echo dark; exit 0;; esac; echo light; exit 0; fi; if command -v gsettings >/dev/null 2>&1; then cs=$$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null); case \"$$cs\" in *prefer-dark*) echo dark; exit 0;; *prefer-light*) echo light; exit 0;; esac; gt=$$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null); case \"$$gt\" in *dark*|*Dark*) echo dark; exit 0;; esac; fi; if command -v gdbus >/dev/null 2>&1; then r=$$(gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.portal.Settings.Read org.freedesktop.appearance color-scheme 2>/dev/null); case \"$$r\" in *'uint32 1'*) echo dark; exit 0;; *'uint32 2'*) echo light; exit 0;; esac; fi; case \"$$GTK_THEME\" in *dark*|*Dark*) echo dark; exit 0;; esac; for f in \"$$HOME/.config/gtk-3.0/settings.ini\" \"$$HOME/.config/gtk-4.0/settings.ini\" \"$$XDG_CONFIG_HOME/gtk-3.0/settings.ini\" \"$$XDG_CONFIG_HOME/gtk-4.0/settings.ini\"; do if [ -f \"$$f\" ]; then if grep -qiE 'prefer-dark-theme[[:space:]]*=[[:space:]]*(1|true)' \"$$f\" || grep -qiE 'gtk-theme-name[[:space:]]*=.*dark' \"$$f\"; then echo dark; exit 0; fi; fi; done; ks=\"\"; if command -v kreadconfig6 >/dev/null 2>&1; then ks=$$(kreadconfig6 --file kdeglobals --group General --key ColorScheme 2>/dev/null); fi; if [ -z \"$$ks\" ] && command -v kreadconfig5 >/dev/null 2>&1; then ks=$$(kreadconfig5 --file kdeglobals --group General --key ColorScheme 2>/dev/null); fi; if [ -f \"$$HOME/.config/kdeglobals\" ]; then k=$$(grep -m1 -i '^ColorScheme=' \"$$HOME/.config/kdeglobals\" 2>/dev/null); if [ -n \"$$k\" ]; then ks=\"$$k\"; fi; fi; case \"$$ks\" in *dark*|*Dark*) echo dark; exit 0;; esac; echo light".clone())
     let out = try { std.sys.Process.run(c)? } catch { _ => return false }
     out.stdout.trim().contains("dark")
 }
